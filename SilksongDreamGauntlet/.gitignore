@@ -1,0 +1,18 @@
+# Build artifacts
+bin/
+obj/
+
+# IDE & user files
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+*.DotSettings.user
+
+# Compiled outputs & logs
+*.dll
+*.pdb
+*.mdb
+*.log
+SilksongDreamGauntlet_Progress.txt
