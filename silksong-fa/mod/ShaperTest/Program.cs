@@ -53,6 +53,22 @@ namespace SilksongPersian
             var latinOnly = PersianText.ShapeAndReorder("Load Game");
             Assert(latinOnly == "Load Game", "pure Latin text untouched");
 
+            var logical = PersianText.ShapeLogical("می‌شود <color=#FF0000>تست</color>");
+            Assert(!logical.Contains("\u200C"), "ShapeLogical strips ZWNJ after shaping");
+            Assert(logical.StartsWith("\uFEE3\uFBFD"), "ShapeLogical keeps logical word order (starts with Meem + final Yeh)");
+
+            var balanced = PersianText.ReorderWrappedLines(new[]
+            {
+                PersianText.ShapeLogical("متن <color=#FF0000>خط اول"),
+                PersianText.ShapeLogical("خط دوم</color> پایان"),
+            });
+            var bLines = balanced.Split('\n');
+            Assert(bLines.Length == 2, "ReorderWrappedLines preserves line count");
+            Assert(bLines[0].IndexOf("<color=#FF0000>", StringComparison.Ordinal) < bLines[0].IndexOf("</color>", StringComparison.Ordinal),
+                "line 0 balances opening tag before closing tag");
+            Assert(bLines[1].IndexOf("<color=#FF0000>", StringComparison.Ordinal) < bLines[1].IndexOf("</color>", StringComparison.Ordinal),
+                "line 1 balances opening tag before closing tag");
+
             Console.WriteLine(_failures == 0 ? "\nALL CHECKS PASSED" : $"\n{_failures} CHECK(S) FAILED");
             Environment.Exit(_failures == 0 ? 0 : 1);
         }

@@ -20,6 +20,7 @@
  "GAINED_PARRY": "گرفتن دوخت ضربدری",
  "GAINED_REAPER": "گرفتن نشان دروگر",
  "GAINED_RUNE_BOMB": "گرفتن خشم رون",
+ "GAINED_SEAFARER": "گرفتن نشان دریانورد",
  "GAINED_SHAMAN": "گرفتن نشان شَمَن",
  "GAINED_SILKCHARGE": "گرفتن دارت تیز",
  "GAINED_SILKNEEDLE": "گرفتن سوزن‌های پری‌ده‌رنگ",
@@ -33,7 +34,10 @@
  "GAINED_WANDERER": "گرفتن نشان رهگذر",
  "GAINED_WHITE_FLOWER": "گرفتن گل سفید",
  "GAINED_WITCH": "گرفتن نشان جادوگر",
+ "OCEAN_BEGINNING": "کشف اقیانوس",
+ "PRE_ARMADA": "پیش از صخرهٔ جوجه‌گاه",
  "SAVED_BELLHART": "نجات بلهارت",
  "SLAB_CAPTURED": "به قفس افتاد",
- "UNLOCKED_MELODY_LIFT": "گشودن بالابر گهواره"
+ "UNLOCKED_MELODY_LIFT": "گشودن بالابر گهواره",
+ "UPGRADED_SEAFARER": "ارتقای نشان دریانورد"
 }

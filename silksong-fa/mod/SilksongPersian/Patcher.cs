@@ -1,16 +1,14 @@
 using System;
+using System.Collections.Generic;
 using HarmonyLib;
 using TMPro;
 using UnityEngine;
+using UnityEngine.UI;
 
 namespace SilksongPersian
 {
     /// <summary>
     /// Attaches every patch explicitly and logs the outcome of each one.
-    ///
-    /// Attribute-based PatchAll silently attached nothing in this environment (all targets
-    /// resolved, yet Harmony reported zero attached patches), so patching is done by hand where
-    /// each result is observable.
     /// </summary>
     internal static class Patcher
     {
@@ -25,11 +23,8 @@ namespace SilksongPersian
                 prefix: AccessTools.Method(typeof(TmpPatch), nameof(TmpPatch.SetTextBoolPrefix)),
                 argumentTypes: new[] { typeof(string), typeof(bool) });
 
-            Bind(harmony, typeof(TextMeshProUGUI), "set_text",
-                prefix: AccessTools.Method(typeof(TmpPatch), nameof(TmpPatch.UguiSetTextPrefix)));
-
-            Bind(harmony, typeof(TextMeshPro), "set_text",
-                prefix: AccessTools.Method(typeof(TmpPatch), nameof(TmpPatch.TmpSetTextPrefix)));
+            Bind(harmony, typeof(TMP_Text), "set_text",
+                prefix: AccessTools.Method(typeof(TmpPatch), nameof(TmpPatch.TmpTextSetTextPrefix)));
 
             Bind(harmony, typeof(TMP_Text), "set_isRightToLeftText",
                 prefix: AccessTools.Method(typeof(TmpPatch), nameof(TmpPatch.SetRightToLeftPrefix)));
@@ -38,7 +33,13 @@ namespace SilksongPersian
                 prefix: AccessTools.Method(typeof(TmpPatch), nameof(TmpPatch.SetAlignmentPrefix)),
                 argumentTypes: new[] { typeof(TextAlignmentOptions) });
 
-            // TMProOld (embedded legacy TextMeshPro in Assembly-CSharp, used in DialogueBox)
+            Bind(harmony, typeof(TextMeshProUGUI), "OnPreRenderCanvas",
+                prefix: AccessTools.Method(typeof(TmpPatch), nameof(TmpPatch.PreRenderPrefix)));
+
+            Bind(harmony, typeof(TextMeshPro), "OnPreRenderObject",
+                prefix: AccessTools.Method(typeof(TmpPatch), nameof(TmpPatch.PreRenderPrefix)));
+
+            // TMProOld (embedded legacy TextMeshPro in Assembly-CSharp, used in DialogueBox & world UI)
             Bind(harmony, typeof(TMProOld.TMP_Text), "set_text",
                 prefix: AccessTools.Method(typeof(RtlPatch), nameof(RtlPatch.TmProOldSetTextPrefix)));
 
@@ -46,9 +47,18 @@ namespace SilksongPersian
                 prefix: AccessTools.Method(typeof(RtlPatch), nameof(RtlPatch.TmProOldSetTextStringPrefix)),
                 argumentTypes: new[] { typeof(string) });
 
+            Bind(harmony, typeof(TMProOld.TMP_Text), "set_isRightToLeftText",
+                prefix: AccessTools.Method(typeof(RtlPatch), nameof(RtlPatch.TmProOldSetRightToLeftPrefix)));
+
             Bind(harmony, typeof(TMProOld.TMP_Text), "set_alignment",
                 prefix: AccessTools.Method(typeof(RtlPatch), nameof(RtlPatch.TmProOldSetAlignmentPrefix)),
                 argumentTypes: new[] { typeof(TMProOld.TextAlignmentOptions) });
+
+            Bind(harmony, typeof(TMProOld.TextMeshPro), "OnPreRenderObject",
+                prefix: AccessTools.Method(typeof(RtlPatch), nameof(RtlPatch.TmProOldPreRenderPrefix)));
+
+            Bind(harmony, typeof(TMProOld.TextMeshProUGUI), "OnPreRenderCanvas",
+                prefix: AccessTools.Method(typeof(RtlPatch), nameof(RtlPatch.TmProOldPreRenderPrefix)));
 
             // DialogueBox (NPC & player dialogues)
             Bind(harmony, typeof(DialogueBox), "ParseTextForDialogueLines",
@@ -56,13 +66,22 @@ namespace SilksongPersian
                 argumentTypes: new[] { typeof(string) });
 
             Bind(harmony, typeof(DialogueBox), "ShowShared",
-                postfix: AccessTools.Method(typeof(RtlPatch), nameof(RtlPatch.DialogueBoxShowSharedPostfix)));
+                postfix: AccessTools.Method(typeof(RtlPatch), nameof(RtlPatch.DialogueBoxShowSharedPostfix)),
+                argumentTypes: new[]
+                {
+                    typeof(string),
+                    typeof(DialogueBox.DisplayOptions),
+                    typeof(List<DialogueBox.DialogueLine>).MakeByRefType()
+                });
 
             Bind(harmony, typeof(DialogueBox), "PrintText",
                 prefix: AccessTools.Method(typeof(RtlPatch), nameof(RtlPatch.DialogueBoxPrintTextPrefix)),
                 argumentTypes: new[] { typeof(TMProOld.TMP_TextInfo), typeof(int) });
 
-            // FixVerticalAlign (prevents negative line spacing from crushing Persian multi-line descriptions)
+            // Legacy UnityEngine.UI.Text & FixVerticalAlign
+            Bind(harmony, typeof(Text), "set_text",
+                prefix: AccessTools.Method(typeof(RtlPatch), nameof(RtlPatch.UiTextSetTextPrefix)));
+
             Bind(harmony, typeof(FixVerticalAlign), "AlignText",
                 prefix: AccessTools.Method(typeof(RtlPatch), nameof(RtlPatch.FixVerticalAlignPrefix)));
 

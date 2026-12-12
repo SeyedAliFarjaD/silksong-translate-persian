@@ -373,6 +373,267 @@ namespace SilksongPersian
                 @"(?i)(<br\s*/?>|<page[^>]*>|<hpage[^>]*>|\r?\n)",
                 System.Text.RegularExpressions.RegexOptions.Compiled);
 
+        internal static string NormalizeBreaks(string source)
+        {
+            if (string.IsNullOrEmpty(source)) return source;
+            if (source.Contains("\r\n")) source = source.Replace("\r\n", "\n");
+            if (source.Contains("<br") || source.Contains("<BR"))
+            {
+                source = System.Text.RegularExpressions.Regex.Replace(
+                    source, @"<br\s*/?>", "\n",
+                    System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            }
+            return source;
+        }
+
+        /// <summary>
+        /// Shapes Persian letters into Presentation Forms-B while preserving logical word order
+        /// and rich-text tags / {n} placeholders. Strips ZWNJ after shaping so TMP does not
+        /// render or measure missing-glyph boxes for U+200C.
+        /// </summary>
+        internal static string ShapeLogical(string source)
+        {
+            if (string.IsNullOrEmpty(source)) return source;
+            if (HasPresentationForms(source)) return source;
+            if (!ContainsPersian(source)) return source;
+
+            var originals = new List<string>();
+            string protectedText = Protect(source, originals);
+            string shaped = Shape(protectedText);
+
+            if (shaped.IndexOf(Zwnj) >= 0)
+            {
+                shaped = shaped.Replace(Zwnj.ToString(), string.Empty);
+            }
+
+            if (originals.Count == 0) return shaped;
+            return RestoreSentinels(shaped, originals, fixPairedTags: false);
+        }
+
+        /// <summary>
+        /// Reorders a single already-shaped logical line into visual left-to-right order for TMP,
+        /// preserving rich-text tags and {n} placeholders and fixing tag open/close order.
+        /// </summary>
+        internal static string ReorderShapedLine(string shapedLine)
+        {
+            if (string.IsNullOrEmpty(shapedLine)) return shapedLine;
+            if (!ContainsPersian(shapedLine)) return shapedLine;
+
+            var originals = new List<string>();
+            string protectedText = Protect(shapedLine, originals);
+            string reordered = Reorder(protectedText);
+
+            if (originals.Count == 0) return reordered;
+            return RestoreSentinels(reordered, originals, fixPairedTags: true);
+        }
+
+        /// <summary>
+        /// Reorders each explicit line / page segment in an already-shaped logical string without
+        /// adding any new line wraps.
+        /// </summary>
+        internal static string ReorderPreservingDelimiters(string shapedLogical)
+        {
+            if (string.IsNullOrEmpty(shapedLogical)) return shapedLogical;
+            if (!ContainsPersian(shapedLogical)) return shapedLogical;
+
+            string[] tokens = StructuralDelimiterRegex.Split(shapedLogical);
+            if (tokens.Length <= 1) return ReorderShapedLine(shapedLogical);
+
+            var sb = new StringBuilder(shapedLogical.Length + 16);
+            foreach (string token in tokens)
+            {
+                if (string.IsNullOrEmpty(token)) continue;
+                if (StructuralDelimiterRegex.IsMatch(token))
+                {
+                    sb.Append(token);
+                }
+                else
+                {
+                    sb.Append(ReorderShapedLine(token));
+                }
+            }
+            return sb.ToString();
+        }
+
+        /// <summary>
+        /// Balances rich-text tags (e.g. &lt;color=...&gt;, &lt;b&gt;, &lt;i&gt;) across wrapped lines
+        /// and reorders each line individually to visual LTR.
+        /// </summary>
+        internal static string ReorderWrappedLines(IReadOnlyList<string> shapedLogicalLines)
+        {
+            if (shapedLogicalLines == null || shapedLogicalLines.Count == 0) return string.Empty;
+
+            var openTags = new List<string>();
+            var sb = new StringBuilder();
+
+            for (int i = 0; i < shapedLogicalLines.Count; i++)
+            {
+                if (i > 0) sb.Append('\n');
+                string raw = shapedLogicalLines[i] ?? string.Empty;
+                if (raw.Length == 0) continue;
+
+                var lineSb = new StringBuilder(raw.Length + openTags.Count * 16);
+                for (int t = 0; t < openTags.Count; t++) lineSb.Append(openTags[t]);
+                lineSb.Append(raw);
+
+                UpdateOpenTagStack(raw, openTags);
+
+                for (int t = openTags.Count - 1; t >= 0; t--)
+                {
+                    string closeTag = ClosingTagFor(openTags[t]);
+                    if (closeTag != null) lineSb.Append(closeTag);
+                }
+
+                sb.Append(ReorderShapedLine(lineSb.ToString()));
+            }
+
+            return sb.ToString();
+        }
+
+        private static string RestoreSentinels(string text, List<string> originals, bool fixPairedTags)
+        {
+            var sb = new StringBuilder(text.Length + 64);
+            for (int i = 0; i < text.Length; i++)
+            {
+                char c = text[i];
+                int idx = c - SentinelBase;
+                if (idx >= 0 && idx < originals.Count)
+                {
+                    sb.Append(originals[idx]);
+                }
+                else
+                {
+                    sb.Append(c);
+                }
+            }
+
+            string restored = sb.ToString();
+            if (fixPairedTags && restored.IndexOf("</", StringComparison.Ordinal) >= 0)
+            {
+                restored = FixReversedRichTagPairs(restored);
+            }
+            return restored;
+        }
+
+        private static string FixReversedRichTagPairs(string text)
+        {
+            // When Reorder reverses an RTL span like "<color=#F00>سلام</color>", the closing tag
+            // lands on the left and the opening tag lands on the right. Swap paired closing/opening
+            // tags of the same name when closing precedes opening.
+            var tokens = new List<(bool isTag, string value)>();
+            int i = 0;
+            while (i < text.Length)
+            {
+                if (text[i] == '<')
+                {
+                    int close = text.IndexOf('>', i + 1);
+                    if (close > i)
+                    {
+                        tokens.Add((true, text.Substring(i, close - i + 1)));
+                        i = close + 1;
+                        continue;
+                    }
+                }
+                int next = text.IndexOf('<', i);
+                if (next < 0) next = text.Length;
+                tokens.Add((false, text.Substring(i, next - i)));
+                i = next;
+            }
+
+            for (int a = 0; a < tokens.Count; a++)
+            {
+                if (!tokens[a].isTag || !tokens[a].value.StartsWith("</", StringComparison.Ordinal)) continue;
+                string tagName = TagNameOf(tokens[a].value);
+                if (tagName == null) continue;
+
+                // Only swap if there isn't already a matching open tag before `a`, and there IS one after `a`.
+                bool hasOpenBefore = false;
+                for (int p = a - 1; p >= 0; p--)
+                {
+                    if (tokens[p].isTag && !tokens[p].value.StartsWith("</", StringComparison.Ordinal) &&
+                        string.Equals(TagNameOf(tokens[p].value), tagName, StringComparison.OrdinalIgnoreCase))
+                    {
+                        hasOpenBefore = true;
+                        break;
+                    }
+                }
+                if (hasOpenBefore) continue;
+
+                for (int b = a + 1; b < tokens.Count; b++)
+                {
+                    if (tokens[b].isTag && !tokens[b].value.StartsWith("</", StringComparison.Ordinal) &&
+                        string.Equals(TagNameOf(tokens[b].value), tagName, StringComparison.OrdinalIgnoreCase))
+                    {
+                        var tmp = tokens[a];
+                        tokens[a] = tokens[b];
+                        tokens[b] = tmp;
+                        break;
+                    }
+                }
+            }
+
+            var sb = new StringBuilder(text.Length);
+            foreach (var t in tokens) sb.Append(t.value);
+            return sb.ToString();
+        }
+
+        private static string TagNameOf(string tag)
+        {
+            if (tag.Length < 3 || tag[0] != '<' || tag[tag.Length - 1] != '>') return null;
+            int start = tag[1] == '/' ? 2 : 1;
+            int end = start;
+            while (end < tag.Length - 1 && tag[end] != '=' && tag[end] != ' ' && tag[end] != '>') end++;
+            return end > start ? tag.Substring(start, end - start) : null;
+        }
+
+        private static string ClosingTagFor(string openTag)
+        {
+            string name = TagNameOf(openTag);
+            return name == null ? null : $"</{name}>";
+        }
+
+        private static void UpdateOpenTagStack(string text, List<string> openTags)
+        {
+            int i = 0;
+            while (i < text.Length)
+            {
+                if (text[i] == '<')
+                {
+                    int close = text.IndexOf('>', i + 1);
+                    if (close > i)
+                    {
+                        string tag = text.Substring(i, close - i + 1);
+                        if (tag.StartsWith("</", StringComparison.Ordinal))
+                        {
+                            string name = TagNameOf(tag);
+                            for (int s = openTags.Count - 1; s >= 0; s--)
+                            {
+                                if (string.Equals(TagNameOf(openTags[s]), name, StringComparison.OrdinalIgnoreCase))
+                                {
+                                    openTags.RemoveAt(s);
+                                    break;
+                                }
+                            }
+                        }
+                        else if (!tag.EndsWith("/>", StringComparison.Ordinal))
+                        {
+                            string name = TagNameOf(tag);
+                            if (name != null && !string.Equals(name, "br", StringComparison.OrdinalIgnoreCase) &&
+                                !string.Equals(name, "page", StringComparison.OrdinalIgnoreCase) &&
+                                !string.Equals(name, "hpage", StringComparison.OrdinalIgnoreCase) &&
+                                !string.Equals(name, "sprite", StringComparison.OrdinalIgnoreCase))
+                            {
+                                openTags.Add(tag);
+                            }
+                        }
+                        i = close + 1;
+                        continue;
+                    }
+                }
+                i++;
+            }
+        }
+
         /// <summary>
         /// Shape and reorder a raw localised string for TMP.
         /// Rich-text tags and {n} placeholders survive untouched.
@@ -437,15 +698,7 @@ namespace SilksongPersian
             string result = Reorder(Shape(protectedText));
 
             if (originals.Count == 0) return result;
-
-            var sb = new StringBuilder(result.Length + 64);
-            foreach (char c in result)
-            {
-                int idx = c - SentinelBase;
-                if (idx >= 0 && idx < originals.Count) sb.Append(originals[idx]);
-                else sb.Append(c);
-            }
-            return sb.ToString();
+            return RestoreSentinels(result, originals, fixPairedTags: true);
         }
 
         private static List<string> WrapParagraph(string text, int maxLen)

@@ -1,8 +1,8 @@
 {
  "CREDITS_CHARVOICES": "Character Voices",
  "CREDITS_CHARVOICES_ADDITIONAL": "Additional Character Voices",
- "CREDITS_CHARVOICES_NAMES_L": "Ditte Wad Andersen<br>Adam Atkins<br>Eric Barone<br>Tyler Bartley<br>Beau Fitzgerald<br>Matthew Fitzgerald<br>Nassim “Simo” Gebrail<br>Nic (Bitter Bits)<br>Matthew Griffin<br>Lillian Hollitt<br>Lauren Koopowitz",
- "CREDITS_CHARVOICES_NAMES_R": "Anna Braunack-Mayer<br>Monte Masi<br>Lex Pellen<br>Thomas Pellen<br>Victoria Pellen<br>Zara Pellen<br>Ned Rogers<br>Shalulu<br>Peter Yong<br>Benjamin Zarb",
+ "CREDITS_CHARVOICES_NAMES_L": "Ditte Wad Andersen<br>Adam Atkins<br>Eric Barone<br>Tyler Bartley<br>Juni Beaux<br>Beau Fitzgerald<br>Matthew Fitzgerald<br>Nassim “Simo” Gebrail<br>Nic (Bitter Bits)<br>Matthew Griffin<br>Lillian Hollitt",
+ "CREDITS_CHARVOICES_NAMES_R": "Lauren Koopowitz<br>Anna Braunack-Mayer<br>Monte Masi<br>Lex Pellen<br>Thomas Pellen<br>Victoria Pellen<br>Zara Pellen<br>Ned Rogers<br>Peter Yong<br>Benjamin Zarb",
  "CREDITS_CHARVOICE_HORNET": "Hornet",
  "CREDITS_CHARVOICE_HORNET_NAME": "Makoto Koji",
  "CREDITS_CHARVOICE_LACE": "Lace",
@@ -75,7 +75,7 @@
  "CREDITS_TRANSLATE_CHINESE_TRADITIONAL_TITLE": "Chinese (Traditional)",
  "CREDITS_TRANSLATE_FRENCH": "French Localisation",
  "CREDITS_TRANSLATE_FRENCH_BASIC": "French",
- "CREDITS_TRANSLATE_FRENCH_NAME": "Shalulu",
+ "CREDITS_TRANSLATE_FRENCH_NAME": "Juni Beaux",
  "CREDITS_TRANSLATE_GENERIC": "Localisation",
  "CREDITS_TRANSLATE_GERMAN_ADDITIONAL_NAME": "Tobias Gut",
  "CREDITS_TRANSLATE_GERMAN_ADDITIONAL_TITLE": "German (Additional)",
@@ -114,7 +114,7 @@
  "TUTORIAL_CREDIT_GAME": "a game by",
  "TUTORIAL_CREDIT_NAME_01": "Ari Gibson",
  "TUTORIAL_CREDIT_NAME_02": "William Pellen",
- "TUTORIAL_CREDIT_NAME_03": "Jack Vine",
+ "TUTORIAL_CREDIT_NAME_03": "Jasmine Vine",
  "TUTORIAL_CREDIT_NAME_04": "Matthew Griffin",
  "TUTORIAL_CREDIT_NAME_05": "Matthew Griffin",
  "TUTORIAL_CREDIT_SCORE": "Sound and Score by"

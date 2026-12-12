@@ -9,7 +9,7 @@
     <Nullable>disable</Nullable>
     <ImplicitUsings>disable</ImplicitUsings>
     <!-- Game and BepInEx assemblies are resolved by path, never copied next to the plugin. -->
-    <GameDir Condition="'$(GameDir)' == ''">C:\GOG Games\Hollow Knight Silksong</GameDir>
+    <GameDir Condition="'$(GameDir)' == ''">C:\Games\Hollow Knight Silksong</GameDir>
     <ManagedDir>$(GameDir)\Hollow Knight Silksong_Data\Managed</ManagedDir>
     <BepInExCore>$(GameDir)\BepInEx\core</BepInExCore>
     <NoWarn>$(NoWarn);CS0436</NoWarn>

@@ -1,8 +1,8 @@
 {
  "CREDITS_CHARVOICES": "صداپیشگان شخصیت‌ها",
  "CREDITS_CHARVOICES_ADDITIONAL": "صداپیشگان بیشتر شخصیت‌ها",
- "CREDITS_CHARVOICES_NAMES_L": "دیته واد آندرسن<br>آدام اتکینز<br>اریک بارون<br>تایلر بارتلی<br>بو فیتزجرالد<br>متیو فیتزجرالد<br>نسیم «سیمو» گبریل<br>نیک (بیتر بیتس)<br>متیو گریفین<br>لیلیان هولیت<br>لورن کوپوویتز",
- "CREDITS_CHARVOICES_NAMES_R": "آنا براوناک-مایر<br>مونته ماسی<br>لکس پلن<br>توماس پلن<br>ویکتوریا پلن<br>زارا پلن<br>ند راجرز<br>شالولو<br>پیتر یونگ<br>بنجامین زارب",
+ "CREDITS_CHARVOICES_NAMES_L": "دیته واد آندرسن<br>آدام اتکینز<br>اریک بارون<br>تایلر بارتلی<br>جونی بو<br>بو فیتزجرالد<br>متیو فیتزجرالد<br>نسیم «سیمو» گبریل<br>نیک (بیتر بیتس)<br>متیو گریفین<br>لیلیان هولیت",
+ "CREDITS_CHARVOICES_NAMES_R": "لورن کوپوویتز<br>آنا براوناک-مایر<br>مونته ماسی<br>لکس پلن<br>توماس پلن<br>ویکتوریا پلن<br>زارا پلن<br>ند راجرز<br>پیتر یونگ<br>بنجامین زارب",
  "CREDITS_CHARVOICE_HORNET": "هورنت",
  "CREDITS_CHARVOICE_HORNET_NAME": "ماکوتو کوجی",
  "CREDITS_CHARVOICE_LACE": "لیس",
@@ -75,7 +75,7 @@
  "CREDITS_TRANSLATE_CHINESE_TRADITIONAL_TITLE": "چینی (سنتی)",
  "CREDITS_TRANSLATE_FRENCH": "بومی‌سازی فرانسه",
  "CREDITS_TRANSLATE_FRENCH_BASIC": "فرانسوی",
- "CREDITS_TRANSLATE_FRENCH_NAME": "شالولو",
+ "CREDITS_TRANSLATE_FRENCH_NAME": "جونی بو",
  "CREDITS_TRANSLATE_GENERIC": "بومی‌سازی",
  "CREDITS_TRANSLATE_GERMAN_ADDITIONAL_NAME": "توبیاس گوت",
  "CREDITS_TRANSLATE_GERMAN_ADDITIONAL_TITLE": "آلمانی (بیشتر)",
@@ -114,7 +114,7 @@
  "TUTORIAL_CREDIT_GAME": "یک بازی از",
  "TUTORIAL_CREDIT_NAME_01": "آری گیبسون",
  "TUTORIAL_CREDIT_NAME_02": "ویلیام پلن",
- "TUTORIAL_CREDIT_NAME_03": "جک واین",
+ "TUTORIAL_CREDIT_NAME_03": "جزمین واین",
  "TUTORIAL_CREDIT_NAME_04": "متیو گریفین",
  "TUTORIAL_CREDIT_NAME_05": "متیو گریفین",
  "TUTORIAL_CREDIT_SCORE": "صدا و موسیقی از"

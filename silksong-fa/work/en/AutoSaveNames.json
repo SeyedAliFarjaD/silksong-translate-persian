@@ -20,6 +20,7 @@
  "GAINED_PARRY": "GotCrossStitch",
  "GAINED_REAPER": "GotReaperCrest",
  "GAINED_RUNE_BOMB": "GotRuneRage",
+ "GAINED_SEAFARER": "GotSeafarerCrest",
  "GAINED_SHAMAN": "GotShamanCrest",
  "GAINED_SILKCHARGE": "GotSharpdart",
  "GAINED_SILKNEEDLE": "GotPaleNails",
@@ -33,7 +34,10 @@
  "GAINED_WANDERER": "GotWandererCrest",
  "GAINED_WHITE_FLOWER": "GotWhiteFlower",
  "GAINED_WITCH": "GotWitchCrest",
+ "OCEAN_BEGINNING": "DiscoveredOcean",
+ "PRE_ARMADA": "PreHatcheryRock",
  "SAVED_BELLHART": "SavedBellhart",
  "SLAB_CAPTURED": "Caged",
- "UNLOCKED_MELODY_LIFT": "OpenCradleLift"
+ "UNLOCKED_MELODY_LIFT": "OpenCradleLift",
+ "UPGRADED_SEAFARER": "EvolvedSeafarerCrest"
 }

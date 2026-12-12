@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using BepInEx;
 using HarmonyLib;
@@ -8,6 +9,7 @@ using TMPro;
 using UnityEngine;
 using UnityEngine.TextCore;
 using UnityEngine.TextCore.LowLevel;
+using UnityEngine.UI;
 
 namespace SilksongPersian
 {
@@ -68,6 +70,7 @@ namespace SilksongPersian
                 if (_persianFont == null) return false;
 
                 _persianFont.name = "Vazirmatn Persian (runtime)";
+                NormalizeFontMetrics(_persianFont);
                 RegisterFallback(_persianFont);
                 return true;
             }
@@ -226,13 +229,34 @@ namespace SilksongPersian
             TryAttachFallback();
         }
 
+        private static void NormalizeFontMetrics(TMP_FontAsset asset)
+        {
+            if (asset == null) return;
+            var fi = asset.faceInfo;
+            if (fi.pointSize <= 0) return;
+
+            fi.scale = 0.88f;
+            fi.ascentLine = fi.pointSize * 0.88f;
+            fi.descentLine = -fi.pointSize * 0.30f;
+            fi.lineHeight = fi.pointSize * 1.18f;
+            asset.faceInfo = fi;
+        }
+
         private static string ResolveBundledFont()
         {
             try
             {
-                string path = Path.Combine(Paths.PluginPath, "SilksongPersian", "fonts", FontFile);
-                path = Path.GetFullPath(path);
-                return File.Exists(path) ? path : null;
+                string[] candidates =
+                {
+                    Path.Combine(Paths.PluginPath, "SilksongPersian", "fonts", FontFile),
+                    Path.Combine(Paths.PluginPath, "CarrieForle-CustomTranslation", "translation", "fa", "assets", "text.ttf"),
+                };
+                foreach (string raw in candidates)
+                {
+                    string path = Path.GetFullPath(raw);
+                    if (File.Exists(path)) return path;
+                }
+                return null;
             }
             catch (Exception e)
             {
@@ -505,23 +529,231 @@ namespace SilksongPersian
             };
         }
 
+        private sealed class LogicalState
+        {
+            public string LogicalText;
+            public string WrappedText;
+            public float LastWidth;
+            public float LastFontSize;
+            public bool SkipWrap;
+        }
+
+        private static readonly ConditionalWeakTable<TMP_Text, LogicalState> TmpStates =
+            new ConditionalWeakTable<TMP_Text, LogicalState>();
+
+        [ThreadStatic]
+        private static bool _isMeasuring;
+
+        private static bool IsWordWrappingEnabled(TMP_Text tc) =>
+            tc.textWrappingMode == TextWrappingModes.Normal ||
+            tc.textWrappingMode == TextWrappingModes.PreserveWhitespace;
+
+        private static bool ShouldSkipDynamicWrap(TMP_Text tc)
+        {
+            if (tc == null) return true;
+            if (!IsWordWrappingEnabled(tc)) return true;
+            if (tc.autoSizeTextContainer) return true;
+            var fitter = tc.GetComponent<ContentSizeFitter>();
+            if (fitter != null && fitter.horizontalFit != ContentSizeFitter.FitMode.Unconstrained) return true;
+            return false;
+        }
+
+        private static float GetAvailableWidth(TMP_Text tc)
+        {
+            if (tc == null || tc.rectTransform == null) return 0f;
+            Vector4 m = tc.margin;
+            float w = tc.rectTransform.rect.width - m.x - m.z;
+            return w > 1f ? w : 0f;
+        }
+
+        private static string FormatTmpForBox(
+            TMP_Text tc,
+            string logicalText,
+            out float usedWidth,
+            out float usedFontSize)
+        {
+            usedWidth = 0f;
+            usedFontSize = tc != null ? tc.fontSize : 0f;
+            if (string.IsNullOrEmpty(logicalText)) return logicalText;
+            if (PersianText.HasPresentationForms(logicalText)) return logicalText;
+            if (!PersianText.ContainsPersian(logicalText)) return logicalText;
+
+            string normalized = PersianText.NormalizeBreaks(logicalText);
+
+            if (tc == null || ShouldSkipDynamicWrap(tc))
+            {
+                return PersianText.ReorderPreservingDelimiters(PersianText.ShapeLogical(normalized));
+            }
+
+            float availWidth = GetAvailableWidth(tc);
+            if (availWidth <= 1f)
+            {
+                return PersianText.ReorderPreservingDelimiters(PersianText.ShapeLogical(normalized));
+            }
+
+            usedWidth = availWidth;
+            string shapedLogical = PersianText.ShapeLogical(normalized);
+
+            TMP_TextInfo info = null;
+            float savedFontSize = tc.fontSize;
+            bool wasMeasuring = _isMeasuring;
+            _isMeasuring = true;
+            try
+            {
+                info = tc.GetTextInfo(shapedLogical);
+            }
+            catch
+            {
+                info = null;
+            }
+            finally
+            {
+                _isMeasuring = wasMeasuring;
+                if (tc.enableAutoSizing && Math.Abs(tc.fontSize - savedFontSize) > 0.001f)
+                {
+                    tc.fontSize = savedFontSize;
+                }
+            }
+
+            usedFontSize = tc.fontSize;
+
+            if (info == null || info.lineCount <= 0 || info.characterInfo == null)
+            {
+                return PersianText.ReorderPreservingDelimiters(shapedLogical);
+            }
+
+            var lines = new List<string>(info.lineCount);
+            int charCount = info.characterCount;
+            for (int l = 0; l < info.lineCount; l++)
+            {
+                var line = info.lineInfo[l];
+                if (line.characterCount <= 0 || line.firstCharacterIndex >= charCount)
+                {
+                    lines.Add(string.Empty);
+                    continue;
+                }
+
+                int startSrc = (l == 0) ? 0 : Math.Max(0, Math.Min(shapedLogical.Length, info.characterInfo[line.firstCharacterIndex].index));
+                int endSrc = shapedLogical.Length;
+                for (int next = l + 1; next < info.lineCount; next++)
+                {
+                    var nextLine = info.lineInfo[next];
+                    if (nextLine.characterCount > 0 && nextLine.firstCharacterIndex < charCount)
+                    {
+                        endSrc = Math.Max(startSrc, Math.Min(shapedLogical.Length, info.characterInfo[nextLine.firstCharacterIndex].index));
+                        break;
+                    }
+                }
+
+                if (endSrc <= startSrc)
+                {
+                    lines.Add(string.Empty);
+                    continue;
+                }
+
+                lines.Add(shapedLogical.Substring(startSrc, endSrc - startSrc).Trim('\r', '\n', ' '));
+            }
+
+            if (lines.Count == 0)
+            {
+                return PersianText.ReorderPreservingDelimiters(shapedLogical);
+            }
+
+            string wrapped = PersianText.ReorderWrappedLines(lines);
+            if (shapedLogical.EndsWith("\n", StringComparison.Ordinal) &&
+                !wrapped.EndsWith("\n", StringComparison.Ordinal))
+            {
+                wrapped += "\n";
+            }
+            return wrapped;
+        }
+
+        private static void ApplyTmpAlignment(TMP_Text instance, string visualText)
+        {
+            if (instance == null) return;
+            bool isMultiLine = !string.IsNullOrEmpty(visualText) && visualText.IndexOf('\n') >= 0;
+            bool isTopParagraph = IsWordWrappingEnabled(instance) &&
+                (instance.alignment == TextAlignmentOptions.TopLeft ||
+                 instance.alignment == TextAlignmentOptions.TopJustified);
+
+            if (isMultiLine || isTopParagraph)
+            {
+                instance.alignment = ToRightAlignment(instance.alignment);
+            }
+        }
+
         private static void Fix(TMP_Text instance, ref string value)
         {
-            if (instance == null || string.IsNullOrEmpty(value)) return;
+            if (_isMeasuring || instance == null || string.IsNullOrEmpty(value)) return;
 
             if (instance.isRightToLeftText) instance.isRightToLeftText = false;
 
-            // Values from sheets are already shaped; this only catches text set from elsewhere.
-            string shaped = PersianText.ShapeAndReorder(value);
-            if (!ReferenceEquals(shaped, value)) value = shaped;
-
-            if (PersianText.ContainsPersian(value) || PersianText.HasPresentationForms(value))
+            if (!PersianText.ContainsPersian(value))
             {
-                // Only convert Left alignment to Right for multi-line paragraphs (cards, tooltips, dialogue).
-                // Single-line text (buttons, prompts, inline labels) retains original layout alignment.
-                if (value.Contains('\n') || value.Contains("<br>"))
+                if (TmpStates.TryGetValue(instance, out var oldState))
                 {
-                    instance.alignment = ToRightAlignment(instance.alignment);
+                    oldState.LogicalText = null;
+                    oldState.WrappedText = null;
+                }
+                return;
+            }
+
+            if (TryEnsureFont()) TryAttachFallback();
+
+            if (PersianText.HasPresentationForms(value))
+            {
+                ApplyTmpAlignment(instance, value);
+                return;
+            }
+
+            var state = TmpStates.GetOrCreateValue(instance);
+            state.LogicalText = value;
+            state.SkipWrap = ShouldSkipDynamicWrap(instance);
+
+            string formatted = FormatTmpForBox(instance, value, out float w, out float fs);
+            state.WrappedText = formatted;
+            state.LastWidth = w;
+            state.LastFontSize = fs;
+
+            value = formatted;
+            ApplyTmpAlignment(instance, formatted);
+        }
+
+        internal static void PreRenderPrefix(TMP_Text __instance)
+        {
+            if (_isMeasuring || __instance == null) return;
+            if (__instance.isRightToLeftText) __instance.isRightToLeftText = false;
+            if (!TmpStates.TryGetValue(__instance, out var state)) return;
+            if (string.IsNullOrEmpty(state.LogicalText)) return;
+            if (state.SkipWrap && !ShouldSkipDynamicWrap(__instance)) state.SkipWrap = false;
+            if (state.SkipWrap || ShouldSkipDynamicWrap(__instance)) return;
+
+            float availWidth = GetAvailableWidth(__instance);
+            if (availWidth <= 1f) return;
+
+            if (Math.Abs(availWidth - state.LastWidth) <= 1f &&
+                Math.Abs(__instance.fontSize - state.LastFontSize) <= 0.01f)
+            {
+                return;
+            }
+
+            string rewrapped = FormatTmpForBox(__instance, state.LogicalText, out float w, out float fs);
+            state.WrappedText = rewrapped;
+            state.LastWidth = w;
+            state.LastFontSize = fs;
+
+            if (!string.Equals(__instance.text, rewrapped, StringComparison.Ordinal))
+            {
+                bool wasMeasuring = _isMeasuring;
+                _isMeasuring = true;
+                try
+                {
+                    __instance.text = rewrapped;
+                    ApplyTmpAlignment(__instance, rewrapped);
+                }
+                finally
+                {
+                    _isMeasuring = wasMeasuring;
                 }
             }
         }
@@ -532,17 +764,24 @@ namespace SilksongPersian
             string txt = __instance.text;
             if (string.IsNullOrEmpty(txt)) return;
 
-            if ((PersianText.ContainsPersian(txt) || PersianText.HasPresentationForms(txt)) &&
-                (txt.Contains('\n') || txt.Contains("<br>")))
+            if (PersianText.ContainsPersian(txt) || PersianText.HasPresentationForms(txt))
             {
-                value = ToRightAlignment(value);
+                bool isMultiLine = txt.IndexOf('\n') >= 0 || txt.Contains("<br>");
+                bool isTopParagraph = IsWordWrappingEnabled(__instance) &&
+                    (value == TextAlignmentOptions.TopLeft || value == TextAlignmentOptions.TopJustified);
+                if (isMultiLine || isTopParagraph)
+                {
+                    value = ToRightAlignment(value);
+                }
             }
         }
 
-        // Harmony binds by parameter name, so these must match TMP's own names (sourceText).
+        // Harmony binds by parameter name, so these must match TMP's own names (sourceText / value).
         internal static void SetTextPrefix(TMP_Text __instance, ref string sourceText) => Fix(__instance, ref sourceText);
 
         internal static void SetTextBoolPrefix(TMP_Text __instance, ref string sourceText) => Fix(__instance, ref sourceText);
+
+        internal static void TmpTextSetTextPrefix(TMP_Text __instance, ref string value) => Fix(__instance, ref value);
 
         internal static void UguiSetTextPrefix(TextMeshProUGUI __instance, ref string value) => Fix(__instance, ref value);
 
