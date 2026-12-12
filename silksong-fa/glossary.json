@@ -79,7 +79,19 @@
   "Far Fields": "دشت‌های دور",
   "Wisp Thicket": "بیشهٔ شب‌تاب",
   "Citadel Spa": "آبگرم ارگ",
-  "First Shrine": "نخستین زیارتگاه"
+  "First Shrine": "نخستین زیارتگاه",
+  "Undersea": "ژرف‌دریا",
+  "Hatchery Rock": "صخرهٔ تخم‌گاه",
+  "Gamorga": "گامورگا",
+  "Drowned Depths": "اعماق غرق‌شده",
+  "Scourer’s Fort": "دژ غارتگران",
+  "Saltbreak Manor": "عمارت نمک‌شکن",
+  "The Salty Shell": "پوستهٔ نمکین",
+  "Clambite Cove": "خلیجک صدف‌گز",
+  "Sharpshoal Reef": "صخرهٔ تیزکرانه",
+  "Reelers’ Raft": "کلک توراندازان",
+  "Twin Isles": "جزایر دوقلو",
+  "The Pillars": "ستون‌ها"
  },
  "characters": {
   "Hornet": "هورنت",
@@ -90,7 +102,18 @@
   "Sherma": "شِرما",
   "Trobbio": "تروبیو",
   "Garmond": "گارموند",
-  "Widow": "ویدو"
+  "Widow": "ویدو",
+  "Captain Blueblood": "ناخدا خون‌آبی",
+  "Plasmalax": "پلاسمالاکس",
+  "Plasmidia": "پلاسمیدیا",
+  "Abersham": "ابرشم",
+  "Dreadclaw": "چنگال‌وحشت",
+  "Brack": "برَک",
+  "Squill": "اسکوئیل",
+  "Meego": "میگو",
+  "Gurly": "گِرلی",
+  "Murlit": "مورلیت",
+  "Peep": "پیپ"
  },
  "terms": {
   "Crest": "نشان",
@@ -129,7 +152,6 @@
   "Husk": "کالبد",
   "Shell": "پوسته",
   "Grand Mother Silk": "مادر بزرگ ابریشم",
-  "Bell Beast": "جانور ناقوس",
   "Ventrica": "ونتریکا",
   "Materium": "ماتریوم",
   "Silkshot": "ابریشم‌انداز",
@@ -162,6 +184,20 @@
   "Romino": "رومینو",
   "Fay": "فِی",
   "Karak": "کاراک",
-  "Atla": "آتلا"
+  "Atla": "آتلا",
+  "Sea of Sorrow": "دریای اندوه",
+  "Plasmium": "پلاسمیوم",
+  "Plasmified": "پلاسمایی‌شده",
+  "Seafarer": "دریانورد",
+  "Linecaster": "ریسمان‌انداز",
+  "Seaswimmer": "دریاشناور",
+  "Scourer": "غارتگر",
+  "Reeler": "تورانداز",
+  "Zykes": "زایک‌ها",
+  "Lodestone": "سنگ راهنما",
+  "Muckmaggot": "کرم لجن",
+  "Saltspore": "نمک‌هاگ",
+  "Saltpillo": "بالشتک نمک",
+  "Trextant": "گنج‌سنج"
  }
 }
