@@ -591,7 +591,6 @@ namespace SilksongPersian
                 return PersianText.ReorderPreservingDelimiters(PersianText.ShapeLogical(normalized));
             }
 
-            usedWidth = availWidth;
             string shapedLogical = PersianText.ShapeLogical(normalized);
 
             TMP_TextInfo info = null;
@@ -659,6 +658,8 @@ namespace SilksongPersian
                 return PersianText.ReorderPreservingDelimiters(shapedLogical);
             }
 
+            usedWidth = availWidth;
+
             string wrapped = PersianText.ReorderWrappedLines(lines);
             if (shapedLogical.EndsWith("\n", StringComparison.Ordinal) &&
                 !wrapped.EndsWith("\n", StringComparison.Ordinal))
@@ -723,7 +724,30 @@ namespace SilksongPersian
         {
             if (_isMeasuring || __instance == null) return;
             if (__instance.isRightToLeftText) __instance.isRightToLeftText = false;
-            if (!TmpStates.TryGetValue(__instance, out var state)) return;
+            if (!TmpStates.TryGetValue(__instance, out var state))
+            {
+                string cur = __instance.text;
+                if (!string.IsNullOrEmpty(cur) && PersianText.ContainsPersian(cur) && !PersianText.HasPresentationForms(cur))
+                {
+                    string processed = cur;
+                    Fix(__instance, ref processed);
+                    if (!string.Equals(cur, processed, StringComparison.Ordinal))
+                    {
+                        bool wasMeasuringCur = _isMeasuring;
+                        _isMeasuring = true;
+                        try
+                        {
+                            __instance.text = processed;
+                            ApplyTmpAlignment(__instance, processed);
+                        }
+                        finally
+                        {
+                            _isMeasuring = wasMeasuringCur;
+                        }
+                    }
+                }
+                return;
+            }
             if (string.IsNullOrEmpty(state.LogicalText)) return;
             if (state.SkipWrap && !ShouldSkipDynamicWrap(__instance)) state.SkipWrap = false;
             if (state.SkipWrap || ShouldSkipDynamicWrap(__instance)) return;

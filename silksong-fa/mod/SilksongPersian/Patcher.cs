@@ -23,6 +23,10 @@ namespace SilksongPersian
                 prefix: AccessTools.Method(typeof(TmpPatch), nameof(TmpPatch.SetTextBoolPrefix)),
                 argumentTypes: new[] { typeof(string), typeof(bool) });
 
+            Bind(harmony, typeof(TMP_Text), "SetTextInternal",
+                prefix: AccessTools.Method(typeof(TmpPatch), nameof(TmpPatch.SetTextPrefix)),
+                argumentTypes: new[] { typeof(string) });
+
             Bind(harmony, typeof(TMP_Text), "set_text",
                 prefix: AccessTools.Method(typeof(TmpPatch), nameof(TmpPatch.TmpTextSetTextPrefix)));
 
@@ -47,12 +51,26 @@ namespace SilksongPersian
                 prefix: AccessTools.Method(typeof(RtlPatch), nameof(RtlPatch.TmProOldSetTextStringPrefix)),
                 argumentTypes: new[] { typeof(string) });
 
+            Bind(harmony, typeof(TMProOld.TMP_Text), "SetText",
+                prefix: AccessTools.Method(typeof(RtlPatch), nameof(RtlPatch.TmProOldSetTextStringPrefix)),
+                argumentTypes: new[] { typeof(string), typeof(float), typeof(float), typeof(float) });
+
+            Bind(harmony, typeof(TMProOld.TMP_Text), "SetTextInternal",
+                prefix: AccessTools.Method(typeof(RtlPatch), nameof(RtlPatch.TmProOldSetTextStringPrefix)),
+                argumentTypes: new[] { typeof(string) });
+
             Bind(harmony, typeof(TMProOld.TMP_Text), "set_isRightToLeftText",
                 prefix: AccessTools.Method(typeof(RtlPatch), nameof(RtlPatch.TmProOldSetRightToLeftPrefix)));
 
             Bind(harmony, typeof(TMProOld.TMP_Text), "set_alignment",
                 prefix: AccessTools.Method(typeof(RtlPatch), nameof(RtlPatch.TmProOldSetAlignmentPrefix)),
                 argumentTypes: new[] { typeof(TMProOld.TextAlignmentOptions) });
+
+            Bind(harmony, typeof(TMProOld.TextMeshPro), "GenerateTextMesh",
+                prefix: AccessTools.Method(typeof(RtlPatch), nameof(RtlPatch.TmProOldGenerateTextMeshPrefix)));
+
+            Bind(harmony, typeof(TMProOld.TextMeshProUGUI), "GenerateTextMesh",
+                prefix: AccessTools.Method(typeof(RtlPatch), nameof(RtlPatch.TmProOldGenerateTextMeshPrefix)));
 
             Bind(harmony, typeof(TMProOld.TextMeshPro), "OnPreRenderObject",
                 prefix: AccessTools.Method(typeof(RtlPatch), nameof(RtlPatch.TmProOldPreRenderPrefix)));
