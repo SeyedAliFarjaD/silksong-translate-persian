@@ -16,8 +16,8 @@ namespace SilksongDreamGauntlet
         private readonly Queue<GameObject> _recentCorpses = new Queue<GameObject>();
         private const int MaxActiveCorpses = 3;
 
-        private HealthManager _currentPrimaryHm;
-        private bool _currentFatalNotified;
+        private readonly HashSet<HealthManager> _activeWaveHms = new HashSet<HealthManager>();
+        private readonly HashSet<int> _fatalNotifiedHmIds = new HashSet<int>();
 
         private bool _exiting;
         private bool _showingExitPrompt;
@@ -31,15 +31,20 @@ namespace SilksongDreamGauntlet
         private Text _hudFallbackText;
         private Image _progressFill;
 
+        private GameObject _countSelectorRoot;
+        private TMP_Text _countValueTmp;
+        private Text _countValueFallback;
+        private int _selectedEnemyCount = 1;
+
         public static void NotifyEnemyFatalDamage(HealthManager hm)
         {
             if (_instance == null || hm == null)
                 return;
 
-            if (hm == _instance._currentPrimaryHm ||
+            if (_instance._activeWaveHms.Contains(hm) ||
                 hm.gameObject.name.StartsWith("[DG]", StringComparison.Ordinal))
             {
-                _instance._currentFatalNotified = true;
+                _instance._fatalNotifiedHmIds.Add(hm.GetInstanceID());
             }
         }
 
@@ -513,12 +518,20 @@ namespace SilksongDreamGauntlet
 
             yield return new WaitForSeconds(0.75f);
 
+            // Pre-run selector: how many clones of each enemy should spawn (default 1, up to MaxEnemiesPerWave).
+            yield return SelectEnemyCountRoutine();
+            if (_exiting)
+                yield break;
+
+            int enemiesPerWave = Mathf.Clamp(_selectedEnemyCount, 1, DreamGauntletPlugin.MaxEnemiesPerWave);
+
             int total = EnemyManifest.Entries.Length;
             int startWave = DreamGauntletPlugin.GetConfiguredStartWave();
             int startIndex = Mathf.Clamp(startWave - 1, 0, Math.Max(0, total - 1));
+            bool fullRun = startIndex == 0;
             bool isVoidMode = DreamGauntletSession.IsVoidMode;
 
-            MemoryMsgBox.AddText(this, LocalizationText.ArenaIntro(total, isVoidMode));
+            MemoryMsgBox.AddText(this, LocalizationText.ArenaIntro(total, isVoidMode, enemiesPerWave));
             StartCoroutine(RemoveBannerAfterDelay(this, 3.0f));
 
             // Preload initial target scene cleanly before the starting wave spawns
@@ -539,7 +552,7 @@ namespace SilksongDreamGauntlet
 
                 EnemyManifestEntry entry = EnemyManifest.Entries[i];
                 string displayName = LocalizationText.GetLocalizedEnemyName(entry);
-                UpdateHud(i + 1, total, displayName);
+                UpdateHud(i + 1, total, displayName, enemiesPerWave);
                 GauntletMusicDirector.EnsureTrackForWave(this, i + 1, isVoidMode);
 
                 string nextDistinctScene = FindNextDistinctScene(i);
@@ -585,7 +598,8 @@ namespace SilksongDreamGauntlet
                 float heroX = hc != null ? hc.transform.position.x : ArenaGeometry.PlayerSpawnX;
 
                 Vector2 spawnAnchor = EnemySanitizer.ChooseArenaAnchorPosition(heroX, entry.Movement);
-                DreamSummonPortal portal = DreamSummonPortal.Create(spawnAnchor);
+                List<float> spawnXs = ChooseWaveSpawnXs(heroX, spawnAnchor.x, enemiesPerWave);
+                DreamSummonPortal portal = DreamSummonPortal.Create(new Vector2(spawnXs[0], spawnAnchor.y));
                 yield return new WaitForSeconds(0.42f);
 
                 if (_exiting)
@@ -598,70 +612,137 @@ namespace SilksongDreamGauntlet
                 HashSet<int> preWaveHms = SnapshotSceneHmIds();
                 HashSet<int> preWaveRoots = SnapshotActiveSceneRootIds();
 
-                GameObject activeEnemy = EnemySanitizer.SpawnWaveEnemy(
-                    template,
-                    entry,
-                    heroX,
-                    TrackCorpse,
-                    out HealthManager hm,
-                    spawnAnchor.x);
+                _activeWaveHms.Clear();
+                _fatalNotifiedHmIds.Clear();
+
+                List<GameObject> waveEnemies = new List<GameObject>(spawnXs.Count);
+                List<HealthManager> waveHms = new List<HealthManager>(spawnXs.Count);
+                for (int k = 0; k < spawnXs.Count; k++)
+                {
+                    GameObject clone = EnemySanitizer.SpawnWaveEnemy(
+                        template,
+                        entry,
+                        heroX,
+                        TrackCorpse,
+                        out HealthManager cloneHm,
+                        spawnXs[k]);
+
+                    if (clone == null)
+                        continue;
+
+                    if (cloneHm == null)
+                    {
+                        // Without a HealthManager the enemy can never be defeated; skip the clone instead of
+                        // auto-counting it as defeated on the very first frame.
+                        DreamGauntletPlugin.Log.LogError(
+                            $"[DreamGauntletArena] Wave {i + 1}/{total} template has no HealthManager: {entry.JournalName} ({entry.SourceScene} :: {entry.ObjectPath}) — skipping clone.");
+                        Destroy(clone);
+                        continue;
+                    }
+
+                    waveEnemies.Add(clone);
+                    waveHms.Add(cloneHm);
+                    _activeWaveHms.Add(cloneHm);
+                }
 
                 if (portal != null)
                     portal.TriggerBurstAndFade();
 
-                if (activeEnemy == null)
+                if (waveEnemies.Count == 0)
                 {
                     DreamGauntletPlugin.Log.LogWarning(
                         $"[DreamGauntletArena] Wave {i + 1}/{total} failed instantiate: {entry.JournalName}");
+                    _activeWaveHms.Clear();
                     yield return new WaitForSeconds(0.25f);
                     continue;
                 }
 
                 DreamGauntletPlugin.Log.LogInfo(
-                    $"[DreamGauntletArena] Wave {i + 1}/{total} spawned: {entry.JournalName} ({entry.SourceScene})");
+                    $"[DreamGauntletArena] Wave {i + 1}/{total} spawned: {entry.JournalName} x{waveEnemies.Count} ({entry.SourceScene})");
 
-                _currentPrimaryHm = hm;
-                _currentFatalNotified = false;
+                int enemyTotal = waveEnemies.Count;
+                bool[] enemyDeathEvent = new bool[enemyTotal];
+                bool[] enemyCounted = new bool[enemyTotal];
+                float[] zeroHpTimers = new float[enemyTotal];
+                float[] specialDeathTimers = new float[enemyTotal];
+                List<HealthManager.DeathEvent> deathHandlers = new List<HealthManager.DeathEvent>(enemyTotal);
+                for (int k = 0; k < enemyTotal; k++)
+                {
+                    int idx = k;
+                    HealthManager.DeathEvent handler = () => { enemyDeathEvent[idx] = true; };
+                    deathHandlers.Add(handler);
+                    waveHms[k].OnDeath += handler;
+                }
 
-                bool defeated = false;
-                HealthManager.DeathEvent onDeathHandler = () => { defeated = true; };
-                if (hm != null)
-                    hm.OnDeath += onDeathHandler;
+                int remaining = enemyTotal;
 
-                // Wait until enemy dies or Hornet dies/exits
-                float zeroHpTimer = 0f;
-                while (!defeated && !_exiting)
+                // Wait until every clone of this wave is defeated, or Hornet dies/exits
+                while (remaining > 0 && !_exiting)
                 {
                     hc = HeroController.instance;
                     if (hc == null || hc.cState.dead)
                         break;
 
-                    if (_currentFatalNotified || activeEnemy == null || hm == null || hm.isDead)
+                    float dt = Time.deltaTime;
+                    for (int k = 0; k < enemyTotal; k++)
                     {
-                        defeated = true;
-                        break;
-                    }
+                        if (enemyCounted[k])
+                            continue;
 
-                    if (hm.hp <= 0)
-                    {
-                        zeroHpTimer += Time.deltaTime;
-                        if (zeroHpTimer >= 0.6f || !activeEnemy.activeInHierarchy)
+                        HealthManager ehm = waveHms[k];
+                        GameObject ego = waveEnemies[k];
+                        bool dead = enemyDeathEvent[k] || ehm == null || ego == null || ehm.isDead ||
+                                    _fatalNotifiedHmIds.Contains(ehm.GetInstanceID());
+
+                        if (!dead && ehm.hp <= 0)
                         {
-                            defeated = true;
-                            break;
+                            if (ehm.hasSpecialDeath && !ehm.isDead)
+                            {
+                                // Scripted death sequence: wait for isDead, but never hang forever if the
+                                // boss script cannot finish inside the arena.
+                                specialDeathTimers[k] += dt;
+                                if (specialDeathTimers[k] >= 12f)
+                                {
+                                    DreamGauntletPlugin.Log.LogWarning(
+                                        $"[DreamGauntletArena] Wave {i + 1}/{total} special-death enemy stayed at 0 HP for 12s; counting as defeated: {entry.JournalName}");
+                                    dead = true;
+                                }
+                            }
+                            else
+                            {
+                                zeroHpTimers[k] += dt;
+                                if (zeroHpTimers[k] >= 0.6f || (ego != null && !ego.activeInHierarchy))
+                                    dead = true;
+                            }
                         }
-                    }
-                    else
-                    {
-                        zeroHpTimer = 0f;
+                        else
+                        {
+                            zeroHpTimers[k] = 0f;
+                            specialDeathTimers[k] = 0f;
+                        }
+
+                        if (dead)
+                        {
+                            enemyCounted[k] = true;
+                            remaining--;
+                        }
                     }
 
                     yield return null;
                 }
 
-                if (hm != null)
-                    hm.OnDeath -= onDeathHandler;
-                _currentPrimaryHm = null;
+                for (int k = 0; k < enemyTotal; k++)
+                {
+                    if (waveHms[k] != null && deathHandlers[k] != null)
+                    {
+                        try { waveHms[k].OnDeath -= deathHandlers[k]; } catch { }
+                    }
+                }
+                _activeWaveHms.Clear();
+                _fatalNotifiedHmIds.Clear();
+
+                bool defeated = remaining == 0 && !_exiting &&
+                                (HeroController.instance == null || !HeroController.instance.cState.dead);
 
                 if (HeroController.instance != null && !HeroController.instance.cState.dead)
                     EnemySanitizer.ReleaseHeroWoundLock(HeroController.instance);
@@ -689,22 +770,27 @@ namespace SilksongDreamGauntlet
                 if (_exiting || (HeroController.instance != null && HeroController.instance.cState.dead))
                     yield break;
 
-                // Schedule cleanup of lingering empty enemy shell / respawning summon loop
-                if (activeEnemy != null)
+                // Schedule cleanup of lingering empty enemy shells / respawning summon loops
+                for (int k = 0; k < enemyTotal; k++)
                 {
-                    bool specialDeath = hm != null && hm.hasSpecialDeath;
+                    GameObject enemyGo = waveEnemies[k];
+                    if (enemyGo == null)
+                        continue;
+
+                    HealthManager ehm = waveHms[k];
+                    bool specialDeath = ehm != null && ehm.hasSpecialDeath;
                     if (specialDeath)
                     {
-                        foreach (Collider2D c in activeEnemy.GetComponentsInChildren<Collider2D>(true))
+                        foreach (Collider2D c in enemyGo.GetComponentsInChildren<Collider2D>(true))
                             if (c != null) c.enabled = false;
-                        foreach (DamageHero dh in activeEnemy.GetComponentsInChildren<DamageHero>(true))
+                        foreach (DamageHero dh in enemyGo.GetComponentsInChildren<DamageHero>(true))
                             if (dh != null) dh.damageDealt = 0;
                     }
-                    StartCoroutine(CleanupDeadEnemyAfterDelay(activeEnemy, specialDeath ? 0.5f : 1.2f));
+                    StartCoroutine(CleanupDeadEnemyAfterDelay(enemyGo, specialDeath ? 0.5f : 1.2f));
                 }
 
-                CleanupWaveMinions(preWaveHms, activeEnemy);
-                StartCoroutine(CleanupWaveSceneDebrisAfterDelay(preWaveRoots, activeEnemy, 1.5f));
+                CleanupWaveMinions(preWaveHms, waveEnemies);
+                StartCoroutine(CleanupWaveSceneDebrisAfterDelay(preWaveRoots, waveEnemies, 1.5f));
 
                 float breather = (i == total - 2) ? 1.4f : 0.55f;
                 if (i < total - 1)
@@ -715,13 +801,270 @@ namespace SilksongDreamGauntlet
                 yield break;
 
             // All foes defeated!
-            DreamGauntletSession.RecordVictory(total);
+            if (fullRun)
+            {
+                DreamGauntletSession.RecordVictory(total);
+                DreamGauntletSession.QueueVictoryReward(DreamGauntletSession.ActiveCompletionReward);
+            }
+            else
+            {
+                DreamGauntletPlugin.Log.LogInfo(
+                    $"[DreamGauntletArena] Test run started at wave {startWave}; clear count and reward are not granted.");
+            }
             UpdateHud(total, total, LocalizationText.ArenaVictory(isVoidMode));
             MemoryMsgBox.AddText(this, LocalizationText.ArenaVictory(isVoidMode));
-            DreamGauntletSession.QueueVictoryReward(DreamGauntletSession.ActiveCompletionReward);
 
             yield return new WaitForSeconds(2.8f);
-            StartCoroutine(ExitToBellhartRoutine(victory: true));
+            StartCoroutine(ExitToBellhartRoutine(victory: true, grantReward: fullRun));
+        }
+
+        private static readonly float[] _multiSpawnXs = { 138.2f, 143.4f, 148.5f, 153.6f, 158.8f };
+
+        private static List<float> ChooseWaveSpawnXs(float heroX, float fallbackX, int count)
+        {
+            var result = new List<float>(count);
+            if (count <= 1)
+            {
+                result.Add(fallbackX);
+                return result;
+            }
+
+            // Pick the slots farthest from Hornet so clones never materialise on top of the player.
+            var candidates = new List<float>(_multiSpawnXs);
+            var picked = new List<float>(count);
+            while (picked.Count < count && candidates.Count > 0)
+            {
+                int bestIdx = 0;
+                float bestDist = -1f;
+                for (int i = 0; i < candidates.Count; i++)
+                {
+                    float dist = Mathf.Abs(candidates[i] - heroX);
+                    if (dist > bestDist)
+                    {
+                        bestDist = dist;
+                        bestIdx = i;
+                    }
+                }
+                picked.Add(candidates[bestIdx]);
+                candidates.RemoveAt(bestIdx);
+            }
+
+            picked.Sort();
+            result.AddRange(picked);
+            return result;
+        }
+
+        private IEnumerator SelectEnemyCountRoutine()
+        {
+            _selectedEnemyCount = DreamGauntletPlugin.GetConfiguredEnemyCount();
+            UpdateEnemyCountValueText();
+            if (_countSelectorRoot != null)
+                _countSelectorRoot.SetActive(true);
+
+            float armTimer = 0.35f;
+            while (!_exiting)
+            {
+                GameManager gm = GameManager.instance;
+                HeroController hc = HeroController.instance;
+                if (gm == null || hc == null || hc.cState.dead)
+                    break;
+
+                if (armTimer > 0f)
+                {
+                    armTimer -= Time.unscaledDeltaTime;
+                }
+                else if (!gm.IsGamePaused())
+                {
+                    HeroActions actions = gm.inputHandler != null ? gm.inputHandler.inputActions : null;
+                    if (actions != null)
+                    {
+                        bool changed = false;
+                        if (actions.Left.WasPressed)
+                        {
+                            _selectedEnemyCount = _selectedEnemyCount <= 1
+                                ? DreamGauntletPlugin.MaxEnemiesPerWave
+                                : _selectedEnemyCount - 1;
+                            changed = true;
+                        }
+                        else if (actions.Right.WasPressed)
+                        {
+                            _selectedEnemyCount = _selectedEnemyCount >= DreamGauntletPlugin.MaxEnemiesPerWave
+                                ? 1
+                                : _selectedEnemyCount + 1;
+                            changed = true;
+                        }
+
+                        if (changed)
+                        {
+                            UpdateEnemyCountValueText();
+                            armTimer = 0.1f;
+                        }
+
+                        if (actions.Jump.WasPressed || actions.Attack.WasPressed || actions.MenuSubmit.WasPressed)
+                            break;
+                    }
+                }
+
+                yield return null;
+            }
+
+            if (_countSelectorRoot != null)
+                _countSelectorRoot.SetActive(false);
+            DreamGauntletPlugin.SetConfiguredEnemyCount(_selectedEnemyCount);
+        }
+
+        private void BuildEnemyCountSelector()
+        {
+            if (_hudCanvas == null)
+                return;
+
+            GameObject root = new GameObject("EnemyCountSelector");
+            root.transform.SetParent(_hudCanvas.transform, worldPositionStays: false);
+            RectTransform rootRect = root.AddComponent<RectTransform>();
+            rootRect.anchorMin = Vector2.zero;
+            rootRect.anchorMax = Vector2.one;
+            rootRect.offsetMin = Vector2.zero;
+            rootRect.offsetMax = Vector2.zero;
+            _countSelectorRoot = root;
+
+            // Dim backdrop
+            GameObject dimGo = new GameObject("Dim");
+            dimGo.transform.SetParent(root.transform, worldPositionStays: false);
+            Image dim = dimGo.AddComponent<Image>();
+            dim.color = new Color(0.02f, 0.02f, 0.04f, 0.55f);
+            RectTransform dimRect = dimGo.GetComponent<RectTransform>();
+            dimRect.anchorMin = Vector2.zero;
+            dimRect.anchorMax = Vector2.one;
+            dimRect.offsetMin = Vector2.zero;
+            dimRect.offsetMax = Vector2.zero;
+
+            // Centered card
+            GameObject cardGo = new GameObject("Card");
+            cardGo.transform.SetParent(root.transform, worldPositionStays: false);
+            Image card = cardGo.AddComponent<Image>();
+            card.color = new Color(0.07f, 0.07f, 0.11f, 0.94f);
+            RectTransform cardRect = cardGo.GetComponent<RectTransform>();
+            cardRect.anchorMin = new Vector2(0.5f, 0.5f);
+            cardRect.anchorMax = new Vector2(0.5f, 0.5f);
+            cardRect.pivot = new Vector2(0.5f, 0.5f);
+            cardRect.sizeDelta = new Vector2(720f, 300f);
+            cardRect.anchoredPosition = Vector2.zero;
+
+            bool voidMode = DreamGauntletSession.IsVoidMode;
+            GameObject accentGo = new GameObject("Accent");
+            accentGo.transform.SetParent(cardGo.transform, worldPositionStays: false);
+            Image accent = accentGo.AddComponent<Image>();
+            accent.color = voidMode
+                ? new Color(0.72f, 0.24f, 0.92f, 0.9f)
+                : new Color(0.88f, 0.94f, 1f, 0.8f);
+            RectTransform accentRect = accentGo.GetComponent<RectTransform>();
+            accentRect.anchorMin = new Vector2(0f, 1f);
+            accentRect.anchorMax = new Vector2(1f, 1f);
+            accentRect.pivot = new Vector2(0.5f, 1f);
+            accentRect.anchoredPosition = Vector2.zero;
+            accentRect.sizeDelta = new Vector2(0f, 3f);
+
+            CreateSelectorText(
+                cardGo.transform,
+                "Title",
+                LocalizationText.EnemyCountTitle(),
+                32f,
+                TextAlignmentOptions.Center,
+                TextAnchor.MiddleCenter,
+                new Vector2(0f, 1f),
+                new Vector2(1f, 1f),
+                new Vector2(24f, -66f),
+                new Vector2(-24f, -26f),
+                new Color(0.95f, 0.96f, 0.99f, 1f),
+                out _,
+                out _);
+
+            CreateSelectorText(
+                cardGo.transform,
+                "Value",
+                "x1",
+                72f,
+                TextAlignmentOptions.Center,
+                TextAnchor.MiddleCenter,
+                new Vector2(0f, 0.5f),
+                new Vector2(1f, 0.5f),
+                new Vector2(24f, -62f),
+                new Vector2(-24f, 62f),
+                voidMode ? new Color(0.88f, 0.62f, 1f, 1f) : new Color(1f, 0.95f, 0.78f, 1f),
+                out _countValueTmp,
+                out _countValueFallback);
+
+            CreateSelectorText(
+                cardGo.transform,
+                "Hint",
+                LocalizationText.EnemyCountHint(),
+                22f,
+                TextAlignmentOptions.Center,
+                TextAnchor.MiddleCenter,
+                new Vector2(0f, 0f),
+                new Vector2(1f, 0f),
+                new Vector2(24f, 22f),
+                new Vector2(-24f, 76f),
+                new Color(0.80f, 0.84f, 0.92f, 1f),
+                out _,
+                out _);
+
+            root.SetActive(false);
+        }
+
+        private void CreateSelectorText(
+            Transform parent,
+            string name,
+            string text,
+            float fontSize,
+            TextAlignmentOptions tmpAlignment,
+            TextAnchor legacyAlignment,
+            Vector2 anchorMin,
+            Vector2 anchorMax,
+            Vector2 offsetMin,
+            Vector2 offsetMax,
+            Color color,
+            out TMP_Text tmpText,
+            out Text legacyText)
+        {
+            tmpText = null;
+            legacyText = null;
+
+            GameObject textGo = new GameObject(name);
+            textGo.transform.SetParent(parent, worldPositionStays: false);
+            RectTransform rect = textGo.AddComponent<RectTransform>();
+            rect.anchorMin = anchorMin;
+            rect.anchorMax = anchorMax;
+            rect.offsetMin = offsetMin;
+            rect.offsetMax = offsetMax;
+
+            if (_hudTmpText != null && _hudTmpText.font != null)
+            {
+                tmpText = textGo.AddComponent<TextMeshProUGUI>();
+                tmpText.font = _hudTmpText.font;
+                tmpText.fontSize = fontSize;
+                tmpText.alignment = tmpAlignment;
+                tmpText.color = color;
+                tmpText.text = text;
+            }
+            else
+            {
+                legacyText = textGo.AddComponent<Text>();
+                legacyText.font = Resources.GetBuiltinResource<Font>("Arial.ttf");
+                legacyText.fontSize = Mathf.RoundToInt(fontSize * 0.8f);
+                legacyText.alignment = legacyAlignment;
+                legacyText.color = color;
+                legacyText.text = text;
+            }
+        }
+
+        private void UpdateEnemyCountValueText()
+        {
+            string value = $"x{Mathf.Clamp(_selectedEnemyCount, 1, DreamGauntletPlugin.MaxEnemiesPerWave)}";
+            if (_countValueTmp != null)
+                _countValueTmp.text = value;
+            else if (_countValueFallback != null)
+                _countValueFallback.text = value;
         }
 
         private static string FindNextDistinctScene(int currentIndex)
@@ -774,7 +1117,7 @@ namespace SilksongDreamGauntlet
             return ids;
         }
 
-        private static void CleanupWaveMinions(HashSet<int> preWaveHmIds, GameObject primaryEnemy)
+        private static void CleanupWaveMinions(HashSet<int> preWaveHmIds, List<GameObject> primaryEnemies)
         {
             if (preWaveHmIds == null)
                 return;
@@ -787,14 +1130,35 @@ namespace SilksongDreamGauntlet
                 if (preWaveHmIds.Contains(hm.GetInstanceID()))
                     continue;
 
-                if (primaryEnemy != null &&
-                    (hm.gameObject == primaryEnemy || hm.transform.IsChildOf(primaryEnemy.transform)))
+                bool isPrimary = false;
+                if (primaryEnemies != null)
                 {
-                    continue;
+                    for (int i = 0; i < primaryEnemies.Count; i++)
+                    {
+                        GameObject primary = primaryEnemies[i];
+                        if (primary != null &&
+                            (hm.gameObject == primary || hm.transform.IsChildOf(primary.transform)))
+                        {
+                            isPrimary = true;
+                            break;
+                        }
+                    }
                 }
+                if (isPrimary)
+                    continue;
 
                 if (hm.GetComponentInParent<HeroController>() != null)
                     continue;
+
+                string hmName = hm.gameObject.name ?? string.Empty;
+                if (hmName.StartsWith("Hero", StringComparison.OrdinalIgnoreCase) ||
+                    hmName.StartsWith("Hornet", StringComparison.OrdinalIgnoreCase) ||
+                    hmName.IndexOf("Silk", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    hmName.IndexOf("Cogfly", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    hmName.IndexOf("Wingman", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    continue;
+                }
 
                 Destroy(hm.gameObject);
             }
@@ -824,7 +1188,7 @@ namespace SilksongDreamGauntlet
 
         private static IEnumerator CleanupWaveSceneDebrisAfterDelay(
             HashSet<int> preWaveRootIds,
-            GameObject primaryEnemy,
+            List<GameObject> primaryEnemies,
             float delay)
         {
             yield return new WaitForSeconds(delay);
@@ -840,7 +1204,10 @@ namespace SilksongDreamGauntlet
 
             foreach (GameObject root in activeScene.GetRootGameObjects())
             {
-                if (root == null || root == primaryEnemy)
+                if (root == null)
+                    continue;
+
+                if (primaryEnemies != null && primaryEnemies.Contains(root))
                     continue;
 
                 if (preWaveRootIds.Contains(root.GetInstanceID()))
@@ -886,7 +1253,7 @@ namespace SilksongDreamGauntlet
             }
         }
 
-        private IEnumerator ExitToBellhartRoutine(bool victory)
+        private IEnumerator ExitToBellhartRoutine(bool victory, bool grantReward = false)
         {
             if (_exiting)
                 yield break;
@@ -906,7 +1273,7 @@ namespace SilksongDreamGauntlet
             ScreenFaderUtils.Fade(Color.clear, fadeCol, 0.85f);
             yield return new WaitForSeconds(0.9f);
 
-            DreamGauntletSession.EndSession(victory);
+            DreamGauntletSession.EndSession(victory && grantReward);
 
             GameManager gm = GameManager.instance;
             if (gm != null)
@@ -1026,22 +1393,45 @@ namespace SilksongDreamGauntlet
                 _hudFallbackText.color = new Color(0.95f, 0.96f, 0.98f, 1f);
                 _hudFallbackText.text = string.Empty;
             }
+
+            BuildEnemyCountSelector();
         }
+
+        private static TMP_FontAsset _cachedGameFont;
 
         private static TMP_FontAsset FindGameTmpFont()
         {
+            if (_cachedGameFont != null)
+                return _cachedGameFont;
+
+            TMP_FontAsset fallback = null;
             TMP_Text[] allTexts = Resources.FindObjectsOfTypeAll<TMP_Text>();
             for (int i = 0; i < allTexts.Length; i++)
             {
-                if (allTexts[i] != null && allTexts[i].font != null)
-                    return allTexts[i].font;
+                TMP_Text t = allTexts[i];
+                if (t == null || t.font == null)
+                    continue;
+
+                // Prefer a font used by persistent (DontDestroyOnLoad) UI so it survives cached scene eviction.
+                GameObject go = t.gameObject;
+                if (go != null && go.scene.IsValid() &&
+                    string.Equals(go.scene.name, "DontDestroyOnLoad", StringComparison.OrdinalIgnoreCase))
+                {
+                    _cachedGameFont = t.font;
+                    return _cachedGameFont;
+                }
+
+                if (fallback == null)
+                    fallback = t.font;
             }
-            return null;
+
+            _cachedGameFont = fallback;
+            return _cachedGameFont;
         }
 
-        private void UpdateHud(int currentOneBased, int total, string enemyName)
+        private void UpdateHud(int currentOneBased, int total, string enemyName, int enemiesPerWave = 1)
         {
-            string label = LocalizationText.FormatHudLine(currentOneBased, total, enemyName, DreamGauntletSession.IsVoidMode);
+            string label = LocalizationText.FormatHudLine(currentOneBased, total, enemyName, DreamGauntletSession.IsVoidMode, enemiesPerWave);
             if (_hudTmpText != null)
                 _hudTmpText.text = label;
             else if (_hudFallbackText != null)
@@ -1055,8 +1445,13 @@ namespace SilksongDreamGauntlet
             }
         }
 
+        private static Sprite _cachedCurtainSprite;
+
         private static Sprite CreateCurtainSprite(int w, int h)
         {
+            if (_cachedCurtainSprite != null)
+                return _cachedCurtainSprite;
+
             Texture2D tex = new Texture2D(w, h, TextureFormat.RGBA32, false);
             tex.filterMode = FilterMode.Bilinear;
             for (int y = 0; y < h; y++)
@@ -1070,7 +1465,8 @@ namespace SilksongDreamGauntlet
                 }
             }
             tex.Apply();
-            return Sprite.Create(tex, new Rect(0, 0, w, h), new Vector2(0.5f, 0.5f), 32f);
+            _cachedCurtainSprite = Sprite.Create(tex, new Rect(0, 0, w, h), new Vector2(0.5f, 0.5f), 32f);
+            return _cachedCurtainSprite;
         }
     }
 
@@ -1154,16 +1550,22 @@ namespace SilksongDreamGauntlet
             var pr = _particles.GetComponent<ParticleSystemRenderer>();
             if (pr != null)
             {
-                Shader shader = Shader.Find("Sprites/Default");
-                if (shader != null)
+                if (_cachedParticleMaterial == null)
                 {
-                    Material mat = new Material(shader);
-                    mat.mainTexture = _cachedGlowSprite.texture;
-                    pr.material = mat;
+                    Shader shader = Shader.Find("Sprites/Default");
+                    if (shader != null)
+                    {
+                        _cachedParticleMaterial = new Material(shader);
+                        _cachedParticleMaterial.mainTexture = _cachedGlowSprite.texture;
+                    }
                 }
+                if (_cachedParticleMaterial != null)
+                    pr.sharedMaterial = _cachedParticleMaterial;
                 pr.sortingOrder = 21;
             }
         }
+
+        private static Material _cachedParticleMaterial;
 
         public void TriggerBurstAndFade()
         {

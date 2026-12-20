@@ -1,7 +1,7 @@
 @echo off
 setlocal
 set "GAME_DIR=%~1"
-if "%GAME_DIR%"=="" set "GAME_DIR=C:\GOG Games\Hollow Knight Silksong"
+if "%GAME_DIR%"=="" set "GAME_DIR=C:\Games\Hollow Knight Silksong"
 
 dotnet build "%~dp0SilksongDreamGauntlet.csproj" -c Release -p:GameDir="%GAME_DIR%"
 if errorlevel 1 exit /b 1

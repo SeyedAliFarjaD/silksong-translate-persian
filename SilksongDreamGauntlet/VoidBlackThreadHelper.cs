@@ -27,6 +27,8 @@ namespace SilksongDreamGauntlet
         private static readonly FieldInfo CustomHpMultField = AccessTools.Field(typeof(BlackThreadState), "customHPMultiplier");
         private static readonly FieldInfo ChosenAttackField = AccessTools.Field(typeof(BlackThreadState), "chosenAttack");
         private static readonly FieldInfo ActiveAttackField = AccessTools.Field(typeof(BlackThreadState), "activeAttack");
+        private static readonly FieldInfo HmHasBlackThreadStateField = AccessTools.Field(typeof(HealthManager), "hasBlackThreadState");
+        private static readonly FieldInfo HmBlackThreadStateField = AccessTools.Field(typeof(HealthManager), "blackThreadState");
 
         private static readonly MethodInfo PreSpawnEffectsMethod = AccessTools.Method(typeof(BlackThreadState), "PreSpawnBlackThreadEffects");
         private static readonly MethodInfo FirstThreadedSetUpMethod = AccessTools.Method(typeof(BlackThreadState), "FirstThreadedSetUp");
@@ -41,15 +43,28 @@ namespace SilksongDreamGauntlet
 
             HealthManager hm = clone.GetComponent<HealthManager>();
             if (hm == null)
+                hm = clone.GetComponentInChildren<HealthManager>(true);
+            if (hm == null)
                 return;
 
-            BlackThreadState bts = clone.GetComponent<BlackThreadState>();
+            // Attach BlackThreadState to the HealthManager's own object so BlackThreadState.OnAwake
+            // resolves the same HealthManager via GetComponent, and do it while the clone is still
+            // inactive so both Awake calls run together on activation.
+            GameObject host = hm.gameObject;
+            BlackThreadState bts = host.GetComponent<BlackThreadState>();
             if (bts == null)
-                bts = clone.AddComponent<BlackThreadState>();
+                bts = host.AddComponent<BlackThreadState>();
 
             ForceField?.SetValue(bts, true);
             StartThreadedField?.SetValue(bts, true);
             EnsureRequiredArraysNonNull(bts);
+
+            // HealthManager.OnAwake caches hasBlackThreadState/blackThreadState once; if its Awake runs
+            // before BlackThreadState.Awake, the cache would stay false/null. Prime it explicitly.
+            if (HealthManagerField != null && HealthManagerField.GetValue(bts) == null)
+                HealthManagerField.SetValue(bts, hm);
+            HmHasBlackThreadStateField?.SetValue(hm, true);
+            HmBlackThreadStateField?.SetValue(hm, bts);
         }
 
         private static void EnsureRequiredArraysNonNull(BlackThreadState bts)
@@ -73,7 +88,9 @@ namespace SilksongDreamGauntlet
             if (!string.Equals(bts.gameObject.scene.name, DreamGauntletSession.BackingSceneName, StringComparison.OrdinalIgnoreCase))
                 return false;
 
-            return bts.GetComponent<HealthManager>() != null || bts.GetComponentInParent<ArenaEnemyGuard>() != null;
+            return bts.GetComponent<HealthManager>() != null ||
+                   bts.GetComponentInParent<HealthManager>() != null ||
+                   bts.GetComponentInParent<ArenaEnemyGuard>() != null;
         }
 
         internal static bool HandleOnStartPrefix(BlackThreadState __instance, ref bool __result)
@@ -151,6 +168,8 @@ namespace SilksongDreamGauntlet
 
             SetBlackThreadAmountMethod?.Invoke(__instance, new object[] { 1f });
 
+            // The native BlackThreadState.StartAttackTest / ThreadAttackTest dereferences singFsm (null on
+            // enemies without a Sing FSM), so the forced-thread fallback drives DoAttack itself instead.
             BlackThreadAttack chosen = ChosenAttackField?.GetValue(__instance) as BlackThreadAttack;
             if (chosen != null)
                 __instance.StartCoroutine(NoSingFallbackAttackRoutine(__instance, hm, chosen));

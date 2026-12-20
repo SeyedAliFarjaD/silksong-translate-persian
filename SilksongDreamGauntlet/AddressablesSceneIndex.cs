@@ -32,15 +32,11 @@ namespace SilksongDreamGauntlet
 
                 foreach (object keyObj in locator.Keys)
                 {
-                    if (!(keyObj is string keyStr))
+                    if (!(keyObj is string keyStr) || string.IsNullOrEmpty(keyStr))
                         continue;
 
-                    if (keyStr.IndexOf("Scenes/", StringComparison.OrdinalIgnoreCase) < 0 &&
-                        !keyStr.EndsWith(".unity", StringComparison.OrdinalIgnoreCase))
-                    {
-                        continue;
-                    }
-
+                    // Scene locations are keyed as "Scenes/<Name>", "<Name>.unity", or (for some DLC "Bay"
+                    // scenes) as the plain scene name / lowercase bundle key, so probe every string key.
                     if (!locator.Locate(keyObj, typeof(SceneInstance), out IList<IResourceLocation> locs) ||
                         locs == null || locs.Count == 0)
                     {
@@ -124,6 +120,41 @@ namespace SilksongDreamGauntlet
                 }
             }
 
+            // Final fallback: case-insensitive leaf-name scan over every locator key (handles plain /
+            // lowercase keys such as "scenes/bay_raft" or "Bay_Island_Clam").
+            foreach (IResourceLocator locator in Addressables.ResourceLocators)
+            {
+                if (locator == null)
+                    continue;
+
+                foreach (object keyObj in locator.Keys)
+                {
+                    if (!(keyObj is string keyStr) || string.IsNullOrEmpty(keyStr))
+                        continue;
+
+                    string norm = keyStr.Replace('\\', '/');
+                    int slash = norm.LastIndexOf('/');
+                    string leaf = slash >= 0 && slash + 1 < norm.Length ? norm.Substring(slash + 1) : norm;
+                    if (leaf.EndsWith(".unity", StringComparison.OrdinalIgnoreCase))
+                        leaf = leaf.Substring(0, leaf.Length - ".unity".Length);
+
+                    if (!string.Equals(leaf, trimmed, StringComparison.OrdinalIgnoreCase) &&
+                        !string.Equals(norm, trimmed, StringComparison.OrdinalIgnoreCase) &&
+                        !string.Equals(leaf, "Scenes/" + trimmed, StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
+                    if (locator.Locate(keyObj, typeof(SceneInstance), out IList<IResourceLocation> locs) &&
+                        locs != null && locs.Count > 0 && locs[0] != null)
+                    {
+                        location = locs[0];
+                        RegisterAliases(keyStr, location);
+                        return true;
+                    }
+                }
+            }
+
             return false;
         }
 
@@ -161,6 +192,9 @@ namespace SilksongDreamGauntlet
         private readonly List<string> _lruOrder = new List<string>();
         private readonly HashSet<string> _inFlight =
             new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, AsyncOperationHandle<SceneInstance>> _inFlightHandles =
+            new Dictionary<string, AsyncOperationHandle<SceneInstance>>(StringComparer.OrdinalIgnoreCase);
+        private int _generation;
 
         private string _activeScenePin;
         private string _prefetchScenePin;
@@ -185,6 +219,8 @@ namespace SilksongDreamGauntlet
             if (string.IsNullOrEmpty(sceneName))
                 yield break;
 
+            int generation = _generation;
+
             if (_entries.TryGetValue(sceneName, out CachedScene existing))
             {
                 if (existing.IsLoaded && existing.UnityScene.IsValid() && existing.UnityScene.isLoaded)
@@ -197,102 +233,213 @@ namespace SilksongDreamGauntlet
                     yield break;
             }
 
+            // Wait for a concurrent load of the same scene, bounded in time and abortable via UnloadAll().
+            float waitElapsed = 0f;
             while (_inFlight.Contains(sceneName))
-                yield return null;
-
-            if (_entries.TryGetValue(sceneName, out existing) &&
-                (existing.IsLoaded || existing.Failed))
             {
-                if (existing.IsLoaded)
-                    TouchLru(sceneName);
+                if (generation != _generation)
+                    yield break;
+
+                waitElapsed += Time.unscaledDeltaTime;
+                if (waitElapsed >= 30f)
+                {
+                    DreamGauntletPlugin.Log.LogWarning(
+                        $"[SceneLoaderCache] Timed out waiting for in-flight load of '{sceneName}'.");
+                    yield break;
+                }
+                yield return null;
+            }
+
+            if (generation != _generation)
                 yield break;
+
+            if (_entries.TryGetValue(sceneName, out existing))
+            {
+                if (existing.IsLoaded && existing.UnityScene.IsValid() && existing.UnityScene.isLoaded)
+                {
+                    TouchLru(sceneName);
+                    yield break;
+                }
+
+                if (existing.Failed)
+                    yield break;
+
+                // Stale entry whose scene is no longer loaded: release the old handle before reloading.
+                ReleaseCachedHandle(existing);
+                _entries.Remove(sceneName);
             }
 
             _inFlight.Add(sceneName);
-            AsyncOperationHandle<SceneInstance> loadHandle = default;
-            bool started = false;
-
             try
             {
-                if (AddressablesSceneIndex.TryGetSceneLocation(sceneName, out IResourceLocation loc))
-                    loadHandle = Addressables.LoadSceneAsync(loc, LoadSceneMode.Additive, activateOnLoad: false);
-                else
-                    loadHandle = Addressables.LoadSceneAsync(
-                        AddressablesSceneIndex.GetFallbackKey(sceneName),
-                        LoadSceneMode.Additive,
-                        activateOnLoad: false);
+                AsyncOperationHandle<SceneInstance> loadHandle = default;
+                bool started = false;
 
-                started = true;
-            }
-            catch (Exception ex)
-            {
-                DreamGauntletPlugin.Log.LogWarning(
-                    $"[SceneLoaderCache] Exception starting load for '{sceneName}': {ex.Message}");
-            }
-
-            if (!started)
-            {
-                _entries[sceneName] = new CachedScene { SceneName = sceneName, Failed = true };
-                _inFlight.Remove(sceneName);
-                yield break;
-            }
-
-            while (!loadHandle.IsDone)
-                yield return null;
-
-            if (loadHandle.Status != AsyncOperationStatus.Succeeded)
-            {
-                DreamGauntletPlugin.Log.LogWarning(
-                    $"[SceneLoaderCache] Failed loading scene '{sceneName}': {loadHandle.OperationException}");
                 try
                 {
-                    if (loadHandle.IsValid())
-                        Addressables.Release(loadHandle);
+                    if (AddressablesSceneIndex.TryGetSceneLocation(sceneName, out IResourceLocation loc))
+                        loadHandle = Addressables.LoadSceneAsync(loc, LoadSceneMode.Additive, activateOnLoad: false);
+                    else
+                        loadHandle = Addressables.LoadSceneAsync(
+                            AddressablesSceneIndex.GetFallbackKey(sceneName),
+                            LoadSceneMode.Additive,
+                            activateOnLoad: false);
+
+                    started = true;
                 }
-                catch { }
+                catch (Exception ex)
+                {
+                    DreamGauntletPlugin.Log.LogWarning(
+                        $"[SceneLoaderCache] Exception starting load for '{sceneName}': {ex.Message}");
+                }
 
-                _entries[sceneName] = new CachedScene { SceneName = sceneName, Failed = true };
-                _inFlight.Remove(sceneName);
-                yield break;
+                if (!started)
+                {
+                    _entries[sceneName] = new CachedScene { SceneName = sceneName, Failed = true };
+                    yield break;
+                }
+
+                _inFlightHandles[sceneName] = loadHandle;
+
+                while (!loadHandle.IsDone)
+                {
+                    if (generation != _generation)
+                        yield break; // UnloadAll() already took ownership of the pending handle.
+
+                    yield return null;
+                }
+
+                if (generation != _generation)
+                    yield break;
+
+                if (loadHandle.Status != AsyncOperationStatus.Succeeded)
+                {
+                    DreamGauntletPlugin.Log.LogWarning(
+                        $"[SceneLoaderCache] Failed loading scene '{sceneName}': {loadHandle.OperationException}");
+                    try
+                    {
+                        if (loadHandle.IsValid())
+                            Addressables.Release(loadHandle);
+                    }
+                    catch { }
+
+                    _entries[sceneName] = new CachedScene { SceneName = sceneName, Failed = true };
+                    yield break;
+                }
+
+                SceneInstance sceneInstance = loadHandle.Result;
+                SuppressedScenes.Add(sceneName);
+                if (!string.IsNullOrEmpty(sceneInstance.Scene.name))
+                    SuppressedScenes.Add(sceneInstance.Scene.name);
+
+                AsyncOperation activateOp = null;
+                try
+                {
+                    activateOp = sceneInstance.ActivateAsync();
+                }
+                catch (Exception ex)
+                {
+                    DreamGauntletPlugin.Log.LogWarning(
+                        $"[SceneLoaderCache] ActivateAsync failed for '{sceneName}': {ex.Message}");
+                }
+
+                if (activateOp != null)
+                {
+                    while (!activateOp.isDone)
+                    {
+                        if (generation != _generation)
+                            yield break;
+
+                        yield return null;
+                    }
+                }
+
+                if (generation != _generation)
+                    yield break;
+
+                Scene unityScene = sceneInstance.Scene;
+                DeactivateSceneContents(unityScene);
+
+                _entries[sceneName] = new CachedScene
+                {
+                    SceneName = sceneName,
+                    Handle = loadHandle,
+                    UnityScene = unityScene,
+                    IsLoaded = true,
+                    Failed = false
+                };
+
+                TouchLru(sceneName);
+                EvictUnpinnedIfNeeded();
             }
+            finally
+            {
+                _inFlight.Remove(sceneName);
+                _inFlightHandles.Remove(sceneName);
+            }
+        }
 
-            SceneInstance sceneInstance = loadHandle.Result;
-            SuppressedScenes.Add(sceneName);
-            if (!string.IsNullOrEmpty(sceneInstance.Scene.name))
-                SuppressedScenes.Add(sceneInstance.Scene.name);
+        private static void ReleaseCachedHandle(CachedScene entry)
+        {
+            if (entry == null || !entry.Handle.IsValid())
+                return;
 
-            AsyncOperation activateOp = null;
             try
             {
-                activateOp = sceneInstance.ActivateAsync();
+                if (entry.UnityScene.IsValid() && entry.UnityScene.isLoaded)
+                    Addressables.UnloadSceneAsync(entry.Handle, autoReleaseHandle: true);
+                else
+                    Addressables.Release(entry.Handle);
+            }
+            catch { }
+        }
+
+        private static void ReleaseInFlightHandle(AsyncOperationHandle<SceneInstance> handle)
+        {
+            try
+            {
+                if (!handle.IsValid())
+                    return;
+
+                if (handle.IsDone)
+                {
+                    if (handle.Status == AsyncOperationStatus.Succeeded &&
+                        handle.Result.Scene.IsValid() && handle.Result.Scene.isLoaded)
+                    {
+                        Addressables.UnloadSceneAsync(handle, autoReleaseHandle: true);
+                    }
+                    else
+                    {
+                        Addressables.Release(handle);
+                    }
+                    return;
+                }
+
+                // Still loading: wait for completion in the background, then unload/release the scene.
+                handle.Completed += h =>
+                {
+                    try
+                    {
+                        if (!h.IsValid())
+                            return;
+
+                        if (h.Status == AsyncOperationStatus.Succeeded &&
+                            h.Result.Scene.IsValid() && h.Result.Scene.isLoaded)
+                        {
+                            Addressables.UnloadSceneAsync(h, autoReleaseHandle: true);
+                        }
+                        else
+                        {
+                            Addressables.Release(h);
+                        }
+                    }
+                    catch { }
+                };
             }
             catch (Exception ex)
             {
-                DreamGauntletPlugin.Log.LogWarning(
-                    $"[SceneLoaderCache] ActivateAsync failed for '{sceneName}': {ex.Message}");
+                DreamGauntletPlugin.Log.LogWarning($"[SceneLoaderCache] Failed to release in-flight load: {ex.Message}");
             }
-
-            if (activateOp != null)
-            {
-                while (!activateOp.isDone)
-                    yield return null;
-            }
-
-            Scene unityScene = sceneInstance.Scene;
-            DeactivateSceneContents(unityScene);
-
-            _entries[sceneName] = new CachedScene
-            {
-                SceneName = sceneName,
-                Handle = loadHandle,
-                UnityScene = unityScene,
-                IsLoaded = true,
-                Failed = false
-            };
-
-            TouchLru(sceneName);
-            _inFlight.Remove(sceneName);
-            EvictUnpinnedIfNeeded();
         }
 
         private static void DeactivateSceneContents(Scene scene)
@@ -388,8 +535,21 @@ namespace SilksongDreamGauntlet
 
         public void UnloadAll()
         {
+            // Invalidate any running EnsureSceneLoaded coroutines and take ownership of their pending loads.
+            _generation++;
             _activeScenePin = null;
             _prefetchScenePin = null;
+
+            if (_inFlightHandles.Count > 0)
+            {
+                List<AsyncOperationHandle<SceneInstance>> pending =
+                    new List<AsyncOperationHandle<SceneInstance>>(_inFlightHandles.Values);
+                _inFlightHandles.Clear();
+                _inFlight.Clear();
+                for (int i = 0; i < pending.Count; i++)
+                    ReleaseInFlightHandle(pending[i]);
+            }
+            _inFlight.Clear();
 
             List<string> keys = new List<string>(_entries.Keys);
             for (int i = 0; i < keys.Count; i++)
@@ -562,7 +722,11 @@ namespace SilksongDreamGauntlet
             }
 
             if (fallback != null)
+            {
+                DreamGauntletPlugin.Log.LogWarning(
+                    $"[SceneLoaderCache] Pool prefab name mismatch for '{objectPath}' (expected '{expectedName}'); using fallback '{fallback.name}'.");
                 return fallback;
+            }
 
             return null;
         }

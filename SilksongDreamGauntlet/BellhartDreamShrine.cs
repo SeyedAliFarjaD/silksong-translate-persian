@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using TeamCherry.Localization;
 using UnityEngine;
 using UnityEngine.ResourceManagement.ResourceLocations;
@@ -97,6 +98,7 @@ namespace SilksongDreamGauntlet
             gate.nonHazardGate = true;
             gate.alwaysEnterLeft = true;
             gate.entryOffset = Vector2.zero;
+            gate.targetScene = "Belltown";
         }
 
         private void BuildShrineVisuals()
@@ -151,6 +153,11 @@ namespace SilksongDreamGauntlet
             ConfigureParticles(_moteParticles, CreateRadialGlowSprite(32), _isVoidShrine);
         }
 
+        // Procedural textures/materials are created once and shared by both shrines (and across
+        // Belltown re-entries) instead of allocating new Texture2D/Sprite/Material objects every spawn.
+        private static readonly Dictionary<string, Sprite> _spriteCache = new Dictionary<string, Sprite>(StringComparer.Ordinal);
+        private static Material _cachedParticleMaterial;
+
         private static void ConfigureParticles(ParticleSystem ps, Sprite glowSprite, bool isVoidShrine)
         {
             var main = ps.main;
@@ -178,13 +185,18 @@ namespace SilksongDreamGauntlet
             var renderer = ps.GetComponent<ParticleSystemRenderer>();
             if (renderer != null)
             {
-                Shader shader = Shader.Find("Sprites/Default");
-                if (shader != null)
+                if (_cachedParticleMaterial == null)
                 {
-                    Material mat = new Material(shader);
-                    mat.mainTexture = glowSprite.texture;
-                    renderer.material = mat;
+                    Shader shader = Shader.Find("Sprites/Default");
+                    if (shader != null)
+                    {
+                        Material mat = new Material(shader);
+                        mat.mainTexture = glowSprite.texture;
+                        _cachedParticleMaterial = mat;
+                    }
                 }
+                if (_cachedParticleMaterial != null)
+                    renderer.sharedMaterial = _cachedParticleMaterial;
                 renderer.sortingOrder = 3;
             }
         }
@@ -404,6 +416,10 @@ namespace SilksongDreamGauntlet
         // Procedural clean geometric textures so zero external asset paths are needed
         private static Sprite CreatePillSprite(int w, int h, Color fill, Color rim)
         {
+            string key = $"pill:{w}x{h}:{ColorUtility.ToHtmlStringRGBA(fill)}:{ColorUtility.ToHtmlStringRGBA(rim)}";
+            if (_spriteCache.TryGetValue(key, out Sprite cached) && cached != null)
+                return cached;
+
             Texture2D tex = new Texture2D(w, h, TextureFormat.RGBA32, false);
             tex.filterMode = FilterMode.Bilinear;
             for (int y = 0; y < h; y++)
@@ -421,11 +437,17 @@ namespace SilksongDreamGauntlet
                 }
             }
             tex.Apply();
-            return Sprite.Create(tex, new Rect(0, 0, w, h), new Vector2(0.5f, 0.5f), 40f);
+            Sprite sprite = Sprite.Create(tex, new Rect(0, 0, w, h), new Vector2(0.5f, 0.5f), 40f);
+            _spriteCache[key] = sprite;
+            return sprite;
         }
 
         private static Sprite CreateMonolithSprite(int w, int h, bool isVoidShrine)
         {
+            string key = $"monolith:{w}x{h}:{(isVoidShrine ? 1 : 0)}";
+            if (_spriteCache.TryGetValue(key, out Sprite cached) && cached != null)
+                return cached;
+
             Texture2D tex = new Texture2D(w, h, TextureFormat.RGBA32, false);
             tex.filterMode = FilterMode.Bilinear;
             for (int y = 0; y < h; y++)
@@ -456,11 +478,17 @@ namespace SilksongDreamGauntlet
                 }
             }
             tex.Apply();
-            return Sprite.Create(tex, new Rect(0, 0, w, h), new Vector2(0.5f, 0.5f), 44f);
+            Sprite sprite = Sprite.Create(tex, new Rect(0, 0, w, h), new Vector2(0.5f, 0.5f), 44f);
+            _spriteCache[key] = sprite;
+            return sprite;
         }
 
         private static Sprite CreateRadialGlowSprite(int size)
         {
+            string key = $"glow:{size}";
+            if (_spriteCache.TryGetValue(key, out Sprite cached) && cached != null)
+                return cached;
+
             Texture2D tex = new Texture2D(size, size, TextureFormat.RGBA32, false);
             tex.filterMode = FilterMode.Bilinear;
             float half = (size - 1) * 0.5f;
@@ -477,11 +505,17 @@ namespace SilksongDreamGauntlet
                 }
             }
             tex.Apply();
-            return Sprite.Create(tex, new Rect(0, 0, size, size), new Vector2(0.5f, 0.5f), 64f);
+            Sprite sprite = Sprite.Create(tex, new Rect(0, 0, size, size), new Vector2(0.5f, 0.5f), 64f);
+            _spriteCache[key] = sprite;
+            return sprite;
         }
 
         private static Sprite CreateWeaverSigilSprite(int size)
         {
+            string key = $"sigil:{size}";
+            if (_spriteCache.TryGetValue(key, out Sprite cached) && cached != null)
+                return cached;
+
             Texture2D tex = new Texture2D(size, size, TextureFormat.RGBA32, false);
             tex.filterMode = FilterMode.Bilinear;
             float half = (size - 1) * 0.5f;
@@ -510,7 +544,9 @@ namespace SilksongDreamGauntlet
                 }
             }
             tex.Apply();
-            return Sprite.Create(tex, new Rect(0, 0, size, size), new Vector2(0.5f, 0.5f), 64f);
+            Sprite sprite = Sprite.Create(tex, new Rect(0, 0, size, size), new Vector2(0.5f, 0.5f), 64f);
+            _spriteCache[key] = sprite;
+            return sprite;
         }
     }
 }

@@ -19,9 +19,14 @@ namespace SilksongDreamGauntlet
             new Dictionary<string, IResourceLocation>(StringComparer.OrdinalIgnoreCase);
 
         private static string _activeTrackName;
+        private static MonoBehaviour _host;
         private static Coroutine _switchRoutine;
+        private static AsyncOperationHandle<MusicCue> _pendingCueHandle;
+        private static bool _hasPendingCueHandle;
         private static AsyncOperationHandle<MusicCue> _activeCueHandle;
         private static bool _hasActiveCueHandle;
+        private static AsyncOperationHandle<MusicCue> _staleCueHandle;
+        private static bool _hasStaleCueHandle;
         private static AsyncOperationHandle<MusicCue> _snapshotCueHandle;
         private static bool _hasSnapshotCueHandle;
         private static AudioMixerSnapshot _fallbackCombatSnapshot;
@@ -178,18 +183,48 @@ namespace SilksongDreamGauntlet
             _activeTrackName = desiredName;
             if (_switchRoutine != null)
             {
-                try { host.StopCoroutine(_switchRoutine); } catch { }
+                if (_host != null)
+                {
+                    try { _host.StopCoroutine(_switchRoutine); } catch { }
+                }
                 _switchRoutine = null;
+                // The stopped coroutine may have been waiting on an in-flight MusicCue load; release it.
+                ReleasePendingHandle();
+                ReleaseStaleHandle();
             }
 
+            _host = host;
             _switchRoutine = host.StartCoroutine(SwitchTrackRoutine(host, desiredName));
         }
 
         public static void ReleaseAll()
         {
             _activeTrackName = null;
+            if (_switchRoutine != null && _host != null)
+            {
+                try { _host.StopCoroutine(_switchRoutine); } catch { }
+            }
             _switchRoutine = null;
+            _host = null;
             _fallbackCombatSnapshot = null;
+            ReleasePendingHandle();
+            ReleaseStaleHandle();
+
+            // Detach AudioManager before releasing the cue asset so it never keeps a destroyed MusicCue.
+            try
+            {
+                GameManager gm = GameManager.instance;
+                AudioManager am = gm != null ? gm.AudioManager : null;
+                if (am != null &&
+                    _hasActiveCueHandle &&
+                    _activeCueHandle.IsValid() &&
+                    _activeCueHandle.Status == AsyncOperationStatus.Succeeded &&
+                    am.CurrentMusicCue == _activeCueHandle.Result)
+                {
+                    am.StopAndClearMusic();
+                }
+            }
+            catch { }
 
             if (_hasActiveCueHandle)
             {
@@ -214,6 +249,48 @@ namespace SilksongDreamGauntlet
                 _snapshotCueHandle = default;
                 _hasSnapshotCueHandle = false;
             }
+        }
+
+        private static void ReleasePendingHandle()
+        {
+            if (!_hasPendingCueHandle)
+                return;
+
+            try
+            {
+                if (_pendingCueHandle.IsValid())
+                    Addressables.Release(_pendingCueHandle);
+            }
+            catch { }
+            _pendingCueHandle = default;
+            _hasPendingCueHandle = false;
+        }
+
+        private static void ClearPendingHandle()
+        {
+            _pendingCueHandle = default;
+            _hasPendingCueHandle = false;
+        }
+
+        private static void ReleaseStaleHandle()
+        {
+            if (!_hasStaleCueHandle)
+                return;
+
+            try
+            {
+                if (_staleCueHandle.IsValid())
+                    Addressables.Release(_staleCueHandle);
+            }
+            catch { }
+            _staleCueHandle = default;
+            _hasStaleCueHandle = false;
+        }
+
+        private static void ResetTrackIfStill(string trackName)
+        {
+            if (string.Equals(_activeTrackName, trackName, StringComparison.Ordinal))
+                _activeTrackName = null;
         }
 
         private static AsyncOperationHandle<MusicCue> LoadCueHandle(string cueName)
@@ -254,21 +331,20 @@ namespace SilksongDreamGauntlet
             catch (Exception ex)
             {
                 DreamGauntletPlugin.Log.LogWarning($"[GauntletMusic] Failed to start load for '{trackName}': {ex.Message}");
+                ResetTrackIfStill(trackName);
                 _switchRoutine = null;
                 yield break;
             }
+
+            _pendingCueHandle = newHandle;
+            _hasPendingCueHandle = true;
 
             if (newHandle.IsValid() && !newHandle.IsDone)
                 yield return newHandle;
 
             if (!string.Equals(_activeTrackName, trackName, StringComparison.Ordinal) || host == null)
             {
-                try
-                {
-                    if (newHandle.IsValid())
-                        Addressables.Release(newHandle);
-                }
-                catch { }
+                ReleasePendingHandle();
                 yield break;
             }
 
@@ -277,12 +353,8 @@ namespace SilksongDreamGauntlet
                 newHandle.Result == null)
             {
                 DreamGauntletPlugin.Log.LogWarning($"[GauntletMusic] Failed to load '{trackName}'.");
-                try
-                {
-                    if (newHandle.IsValid())
-                        Addressables.Release(newHandle);
-                }
-                catch { }
+                ReleasePendingHandle();
+                ResetTrackIfStill(trackName);
                 _switchRoutine = null;
                 yield break;
             }
@@ -297,16 +369,19 @@ namespace SilksongDreamGauntlet
                 yield return null;
                 if (!string.Equals(_activeTrackName, trackName, StringComparison.Ordinal) || host == null)
                 {
-                    try { Addressables.Release(newHandle); } catch { }
+                    ReleasePendingHandle();
                     yield break;
                 }
             }
 
             GameManager gm = GameManager.instance;
             AudioManager am = gm != null ? gm.AudioManager : null;
-            if (am == null)
+            if (am == null || AudioManager.BlockAudioChange)
             {
-                try { Addressables.Release(newHandle); } catch { }
+                DreamGauntletPlugin.Log.LogWarning(
+                    $"[GauntletMusic] AudioManager unavailable or audio change blocked for '{trackName}'; will retry on a later wave.");
+                ReleasePendingHandle();
+                ResetTrackIfStill(trackName);
                 _switchRoutine = null;
                 yield break;
             }
@@ -330,16 +405,14 @@ namespace SilksongDreamGauntlet
             bool hadPreviousHandle = _hasActiveCueHandle;
             _activeCueHandle = newHandle;
             _hasActiveCueHandle = true;
+            ClearPendingHandle();
 
             if (hadPreviousHandle)
             {
+                _staleCueHandle = previousHandle;
+                _hasStaleCueHandle = true;
                 yield return new WaitForSecondsRealtime(0.25f);
-                try
-                {
-                    if (previousHandle.IsValid())
-                        Addressables.Release(previousHandle);
-                }
-                catch { }
+                ReleaseStaleHandle();
             }
 
             _switchRoutine = null;
@@ -365,7 +438,15 @@ namespace SilksongDreamGauntlet
             if (wave <= 139) return "CloverDancers";
             if (wave <= 147) return "Coral Tower Battle";
             if (wave <= 148) return "Hunter Queen Carmelita";
-            return isVoidMode ? "LostLace2" : "LostLace";
+            // DLC "Bay" waves (149+)
+            if (wave <= 156) return "BayIsland";
+            if (wave <= 161) return "BayKelpCaves";
+            if (wave <= 168) return "BayFort";
+            if (wave <= 175) return "BayArmada";
+            if (wave <= 176) return "BayPirateFight";
+            if (wave <= 177) return "BayGalleonEscape";
+            if (wave <= 178) return "BayIslandStorm";
+            return "BayStormIsland";
         }
     }
 }

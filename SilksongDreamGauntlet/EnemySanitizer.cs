@@ -429,6 +429,11 @@ namespace SilksongDreamGauntlet
 
             Transform staging = GetStagingParent();
             GameObject clone = UnityEngine.Object.Instantiate(template, staging);
+            // Keep activeSelf false: the staging root is inactive, so the clone starts inactive in the
+            // hierarchy; detaching it later would otherwise flip it active in the DontDestroyOnLoad scene
+            // and run Awake/OnEnable there before it is moved into the arena scene.
+            if (clone.activeSelf)
+                clone.SetActive(false);
             clone.name = string.IsNullOrEmpty(entry.JournalName)
                 ? template.name
                 : $"[DG] {entry.JournalName}";
@@ -590,7 +595,9 @@ namespace SilksongDreamGauntlet
                 if (ede == null)
                     continue;
 
-                ede.DisableSpecialQuestDrops();
+                // Updated game (rev 33339) removed DisableSpecialQuestDrops(); battle-scene setup marks the
+                // drops as disabled and strips quest items from pre-instantiated corpses.
+                ede.SetupBattleScene();
                 ede.setPlayerDataBool = string.Empty;
             }
         }

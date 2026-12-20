@@ -50,15 +50,33 @@ namespace SilksongDreamGauntlet
                 : $"Dream Gauntlet Conquered! (+{rosaries} Rosaries)";
         }
 
-        public static string ArenaIntro(int totalEnemies, bool isVoidMode = false)
+        public static string ArenaIntro(int totalEnemies, bool isVoidMode = false, int enemiesPerWave = 1)
+        {
+            string countSuffix = enemiesPerWave > 1 ? $" (x{enemiesPerWave})" : "";
+            if (IsPersian)
+            {
+                string countFa = enemiesPerWave > 1 ? $" (از هر دشمن x{enemiesPerWave})" : "";
+                return Shape(isVoidMode
+                    ? $"آزمون ووید - شکست {totalEnemies} دشمن تسخیرشده با نخ سیاه{countFa}"
+                    : $"آزمون رویا - شکست {totalEnemies} دشمن یکی پس از دیگری{countFa}");
+            }
+            return isVoidMode
+                ? $"Void Gauntlet — Defeat all {totalEnemies} Black-Threaded Foes{countSuffix}"
+                : $"Dream Gauntlet — Defeat all {totalEnemies} Foes One by One{countSuffix}";
+        }
+
+        public static string EnemyCountTitle()
         {
             if (IsPersian)
-                return Shape(isVoidMode
-                    ? $"آزمون ووید - شکست {totalEnemies} دشمن تسخیرشده با نخ سیاه"
-                    : $"آزمون رویا - شکست {totalEnemies} دشمن یکی پس از دیگری");
-            return isVoidMode
-                ? $"Void Gauntlet — Defeat all {totalEnemies} Black-Threaded Foes"
-                : $"Dream Gauntlet — Defeat all {totalEnemies} Foes One by One";
+                return Shape("از هر دشمن چند عدد بیاید؟");
+            return "How Many of Each Enemy?";
+        }
+
+        public static string EnemyCountHint()
+        {
+            if (IsPersian)
+                return Shape("چپ / راست: تغییر تعداد | پرش یا حمله: تأیید و شروع");
+            return "Left / Right: change   |   Jump or Attack: confirm & start";
         }
 
         public static string MilestoneCleared(int waveNumber)
@@ -97,22 +115,25 @@ namespace SilksongDreamGauntlet
             return "Hold Down + Needolin to awaken in Bellhart";
         }
 
-        public static string FormatHudLine(int currentOneBased, int total, string enemyDisplayName, bool isVoidMode = false)
+        public static string FormatHudLine(int currentOneBased, int total, string enemyDisplayName, bool isVoidMode = false, int enemiesPerWave = 1)
         {
+            string countTag = enemiesPerWave > 1 ? $" x{enemiesPerWave}" : "";
             if (IsPersian)
             {
                 string tag = isVoidMode ? " [ووید]" : "";
                 // If SilksongPersian already shaped DisplayName into presentation forms, keep it visual-order
                 if (PersianShaper.HasPresentationForms(enemyDisplayName))
                 {
-                    string prefixVisual = PersianShaper.ShapeAndReorder($"موج {currentOneBased} / {total}{tag}");
+                    string prefixVisual = PersianShaper.ShapeAndReorder($"موج {currentOneBased} / {total}{tag}{countTag}");
                     return $"{enemyDisplayName}  -  {prefixVisual}";
                 }
-                return Shape($"موج {currentOneBased} / {total}{tag}  -  {enemyDisplayName}");
+                return Shape($"موج {currentOneBased} / {total}{tag}{countTag}  -  {enemyDisplayName}");
             }
             string enTag = isVoidMode ? " [VOID]" : "";
-            return $"Wave {currentOneBased} / {total}{enTag}  —  {enemyDisplayName}";
+            return $"Wave {currentOneBased} / {total}{enTag}{countTag}  —  {enemyDisplayName}";
         }
+
+        private static readonly HashSet<string> _warnedMissingJournal = new HashSet<string>(StringComparer.Ordinal);
 
         public static string GetLocalizedEnemyName(EnemyManifestEntry entry)
         {
@@ -129,6 +150,12 @@ namespace SilksongDreamGauntlet
                     }
                 }
                 catch { }
+
+                if (_warnedMissingJournal.Add(entry.JournalName))
+                {
+                    DreamGauntletPlugin.Log.LogWarning(
+                        $"[Localization] No enemy journal record named '{entry.JournalName}'; HUD will show the raw name.");
+                }
             }
 
             return entry.JournalName ?? "Dream Foe";
@@ -225,10 +252,32 @@ namespace SilksongDreamGauntlet
             for (int i = 0; i < s.Length; i++)
             {
                 char c = s[i];
-                if (c >= '\u0600' && c <= '\u06FF')
+                if (_map.ContainsKey(c))
                     return true;
+
+                // Arabic-script letters outside the shaping map (still RTL); digits/punctuation are excluded
+                if ((c >= '\u0621' && c <= '\u063A') ||
+                    (c >= '\u0641' && c <= '\u064A') ||
+                    (c >= '\u066E' && c <= '\u06D3'))
+                {
+                    return true;
+                }
             }
             return false;
+        }
+
+        private static bool IsCombiningMark(char c)
+        {
+            return (c >= '\u064B' && c <= '\u065F') || // harakat, tanwin, shadda, sukun, superscript alef
+                   (c >= '\u0610' && c <= '\u061A') ||
+                   c == '\u0670' ||
+                   (c >= '\u06D6' && c <= '\u06ED');
+        }
+
+        private static bool IsArabicDigit(char c)
+        {
+            return (c >= '\u0660' && c <= '\u0669') || // Arabic-Indic digits
+                   (c >= '\u06F0' && c <= '\u06F9');   // Extended Arabic-Indic (Persian) digits
         }
 
         public static string ShapeAndReorder(string input)
@@ -240,6 +289,22 @@ namespace SilksongDreamGauntlet
             return ReorderRtl(shaped);
         }
 
+        private static int PrevBaseIndex(string s, int index)
+        {
+            int j = index - 1;
+            while (j >= 0 && IsCombiningMark(s[j]))
+                j--;
+            return j;
+        }
+
+        private static int NextBaseIndex(string s, int index)
+        {
+            int j = index + 1;
+            while (j < s.Length && IsCombiningMark(s[j]))
+                j++;
+            return j;
+        }
+
         private static string ShapeChars(string input)
         {
             StringBuilder sb = new StringBuilder(input.Length);
@@ -248,6 +313,13 @@ namespace SilksongDreamGauntlet
                 char cur = input[i];
                 if (cur == '\u200C')
                     continue; // ZWNJ breaks join cleanly without rendering box
+
+                if (IsCombiningMark(cur))
+                {
+                    // Keep diacritics after their base letter; they never take part in joining
+                    sb.Append(cur);
+                    continue;
+                }
 
                 // Lam-Alef ligatures
                 if (cur == '\u0644' && i + 1 < input.Length)
@@ -262,7 +334,8 @@ namespace SilksongDreamGauntlet
 
                     if (ligIso != '\0')
                     {
-                        bool prevLinks = i > 0 && _map.TryGetValue(input[i - 1], out GlyphForms pf) && pf.ConnectsNext;
+                        int ligPrevIdx = PrevBaseIndex(input, i);
+                        bool prevLinks = ligPrevIdx >= 0 && _map.TryGetValue(input[ligPrevIdx], out GlyphForms pf) && pf.ConnectsNext;
                         sb.Append(prevLinks ? ligFin : ligIso);
                         i++;
                         continue;
@@ -275,8 +348,10 @@ namespace SilksongDreamGauntlet
                     continue;
                 }
 
-                bool prevConnects = i > 0 && _map.TryGetValue(input[i - 1], out GlyphForms prevForms) && prevForms.ConnectsNext;
-                bool nextConnects = forms.ConnectsNext && (i + 1 < input.Length) && _map.ContainsKey(input[i + 1]);
+                int prevIdx = PrevBaseIndex(input, i);
+                bool prevConnects = prevIdx >= 0 && _map.TryGetValue(input[prevIdx], out GlyphForms prevForms) && prevForms.ConnectsNext;
+                int nextIdx = NextBaseIndex(input, i);
+                bool nextConnects = forms.ConnectsNext && nextIdx < input.Length && _map.ContainsKey(input[nextIdx]);
 
                 if (prevConnects && nextConnects)
                     sb.Append(forms.Medial);
@@ -293,6 +368,7 @@ namespace SilksongDreamGauntlet
         private static string ReorderRtl(string shaped)
         {
             List<string> runs = new List<string>();
+            List<bool> runIsLtr = new List<bool>();
             StringBuilder curRun = new StringBuilder();
             bool curIsLtr = false;
 
@@ -304,14 +380,44 @@ namespace SilksongDreamGauntlet
 
                 if (curRun.Length == 0)
                 {
+                    if (IsCombiningMark(c))
+                    {
+                        // Orphan combining mark: keep it in the current run, never start an LTR run
+                        curIsLtr = false;
+                        curRun.Append(c);
+                        continue;
+                    }
+
+                    if (!isLtr && !isRtl)
+                    {
+                        // Leading neutral char (e.g. bracket): resolve run direction from the next strong char
+                        bool nextIsLtr = false;
+                        for (int j = i + 1; j < shaped.Length; j++)
+                        {
+                            if (IsLtrChar(shaped[j])) { nextIsLtr = true; break; }
+                            if (IsRtlChar(shaped[j])) { nextIsLtr = false; break; }
+                        }
+                        curIsLtr = nextIsLtr;
+                        curRun.Append(MirrorBracketIfRtl(c, !curIsLtr));
+                        continue;
+                    }
+
                     curIsLtr = isLtr;
-                    curRun.Append(MirrorBracketIfRtl(c, !curIsLtr));
+                    curRun.Append(c);
+                    continue;
+                }
+
+                if (IsCombiningMark(c))
+                {
+                    // Diacritics stay attached to their base letter inside the same run
+                    curRun.Append(c);
                     continue;
                 }
 
                 if (isLtr && !curIsLtr)
                 {
                     runs.Add(curRun.ToString());
+                    runIsLtr.Add(false);
                     curRun.Clear();
                     curIsLtr = true;
                     curRun.Append(c);
@@ -319,6 +425,7 @@ namespace SilksongDreamGauntlet
                 else if (isRtl && curIsLtr)
                 {
                     runs.Add(curRun.ToString());
+                    runIsLtr.Add(true);
                     curRun.Clear();
                     curIsLtr = false;
                     curRun.Append(MirrorBracketIfRtl(c, true));
@@ -334,6 +441,7 @@ namespace SilksongDreamGauntlet
                     else
                     {
                         runs.Add(curRun.ToString());
+                        runIsLtr.Add(true);
                         curRun.Clear();
                         curIsLtr = false;
                         curRun.Append(MirrorBracketIfRtl(c, true));
@@ -346,34 +454,53 @@ namespace SilksongDreamGauntlet
             }
 
             if (curRun.Length > 0)
+            {
                 runs.Add(curRun.ToString());
+                runIsLtr.Add(curIsLtr);
+            }
 
             StringBuilder result = new StringBuilder(shaped.Length);
             for (int i = runs.Count - 1; i >= 0; i--)
             {
                 string r = runs[i];
-                if (r.Length > 0 && IsLtrChar(r[0]))
-                {
+                if (runIsLtr[i])
                     result.Append(r);
-                }
                 else
-                {
-                    for (int k = r.Length - 1; k >= 0; k--)
-                        result.Append(r[k]);
-                }
+                    AppendReversedRtlRun(result, r);
             }
             return result.ToString();
+        }
+
+        private static void AppendReversedRtlRun(StringBuilder result, string run)
+        {
+            // Reverse by clusters so combining marks stay attached to the letter that precedes them
+            int end = run.Length;
+            while (end > 0)
+            {
+                int baseIdx = end - 1;
+                while (baseIdx > 0 && IsCombiningMark(run[baseIdx]))
+                    baseIdx--;
+
+                for (int k = baseIdx; k < end; k++)
+                    result.Append(run[k]);
+
+                end = baseIdx;
+            }
         }
 
         private static bool IsLtrChar(char c)
         {
             return (c >= '0' && c <= '9') ||
                    (c >= 'A' && c <= 'Z') ||
-                   (c >= 'a' && c <= 'z');
+                   (c >= 'a' && c <= 'z') ||
+                   IsArabicDigit(c);
         }
 
         private static bool IsRtlChar(char c)
         {
+            if (IsCombiningMark(c) || IsArabicDigit(c))
+                return false;
+
             return (c >= '\u0600' && c <= '\u06FF') ||
                    (c >= '\uFB50' && c <= '\uFDFF') ||
                    (c >= '\uFE70' && c <= '\uFEFF');

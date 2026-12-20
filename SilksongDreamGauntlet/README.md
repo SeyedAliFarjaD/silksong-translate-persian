@@ -1,21 +1,25 @@
 # Silksong Dream Gauntlet
 
-A **BepInEx 5** mod for **Hollow Knight: Silksong** that adds a Dream Shrine in **Bellhart** (`Belltown`), letting you enter a Memory Dream arena (`MapZone.MEMORY`) and fight **153 regular enemies one by one** up to the final foe for a **5,000 Rosary** reward.
+A **BepInEx 5** mod for **Hollow Knight: Silksong** that adds a Dream Shrine in **Bellhart** (`Belltown`), letting you enter a Memory Dream arena (`MapZone.MEMORY`) and fight **179 regular enemies one by one** up to the final foe for a **5,000 Rosary** reward.
 
 ---
 
 ## Features
 
 - **Dual Bellhart Shrines (`Belltown`)**
-  - **Dream Shrine (`x = 39.5`):** Pale Weaver monolith — fight all **153 regular enemies** one by one for a **+5,000 Rosary** reward.
-  - **Void / Black-Threaded Shrine (`x = 44.0`):** Obsidian-violet monolith right beside it — fight all **153 enemies possessed by Silksong's native `BlackThreadState`** (2x HP, Void pulse & tendrils, Void silk-drain damage, Black-Thread attacks) for a **+10,000 Rosary** reward.
+  - **Dream Shrine (`x = 39.5`):** Pale Weaver monolith — fight all **179 regular enemies** one by one for a **+5,000 Rosary** reward.
+  - **Void / Black-Threaded Shrine (`x = 44.0`):** Obsidian-violet monolith right beside it — fight all **179 enemies possessed by Silksong's native `BlackThreadState`** (2x HP, Void pulse & tendrils, Void silk-drain damage, Black-Thread attacks) for a **+10,000 Rosary** reward.
   - Requires **Needolin** + **Elegy of the Deep (Act 3)** (`hasNeedolin && hasNeedolinMemoryPowerup`).
   - Enter either dream just like the Heart Bosses: hold **Down + Needolin (Triangle)** near the shrine.
 - **Dedicated Memory Stage (`DreamGauntlet_Arena`)**
   - Runs as a `MapZone.MEMORY` dream stage with non-lethal wake-up back to Bellhart if defeated (all pre-dream Health, Silk, Tools, and Rosaries are safely restored).
   - You can also awaken early at any time by holding **Down + Needolin** near the left Dream Barrier.
-- **153 Arena-Compatible Regular Enemies (1-by-1) & Dynamic Boss Soundtrack**
+- **179 Arena-Compatible Enemies & Dynamic Boss Soundtrack**
+  - Includes **26 new DLC "Bay" enemies** from the updated game (Gull Small/Mid/Boss, Jelly Tiny/Giant, Prawn, Prawn Kelp, Squid, Squid Blueblood, Woodtock Small/Large, Clam Goomba, Clam Air, Catcher / Catcher Fly / Catcher Long, Pirate Fly, Pirate Cannonball, Pirate Hookfly, Pirate Hookshot, Pirate Crab, Pirate Huge, Pirate Boss, Pirate Boss Kelp, Blueblood Angel, Blueblood Whale) plus the Bay soundtrack cues.
   - Excludes bosses and environment-locked enemies (lava turrets, underwater swimmers, coal-wall rollers, wood/bell burrowers, ceiling hangers).
+- **Pre-Run Enemy Count Selector (Default 1, up to 5)**
+  - Before wave 1 starts, a panel asks how many clones of each enemy should spawn (default **x1**). Change with **Left / Right**, confirm with **Jump / Attack / Enter**.
+  - The chosen count is saved to `BepInEx/config/com.silksong.dreamgauntlet.cfg` under `[Gameplay] EnemiesPerWave` and shown in the HUD (e.g. `Wave 12 / 179 x3`).
   - Lazy Addressables scene streaming (`MaxCachedScenes = 10`) with background prefetching of the next distinct scene.
   - Dynamic chapter-by-chapter Silksong boss & combat soundtrack (`GauntletMusicDirector`).
   - Weaver Dream Summon portal telegraph before each spawn.
@@ -64,7 +68,7 @@ bin/Release/netstandard2.1/SilksongDreamGauntlet.dll
 | `EnemySanitizer.cs` | Inactive staging instantiation, persistence/drop stripping, orientation normalization, bounds guard, and dormant FSM waking |
 | `VoidBlackThreadHelper.cs` | Native Act 3 `BlackThreadState` Void possession hooks & fallback attack support for Void Gauntlet mode |
 | `GauntletMusicDirector.cs` | Addressables `MusicCue` indexer & chapter-based combat soundtrack controller |
-| `EnemyManifest.cs` | Curated manifest of 153 regular arena-compatible enemies |
+| `EnemyManifest.cs` | Curated manifest of 179 arena-compatible enemies (base game + DLC "Bay") |
 | `LocalizationText.cs` | Bilingual EN/FA text and built-in `PersianShaper` |
 
 ---
